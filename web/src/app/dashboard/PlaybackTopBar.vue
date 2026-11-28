@@ -137,9 +137,7 @@ onBeforeUnmount(() => {
   padding: 8px 14px;
   border: 1px solid color-mix(in srgb, var(--color-border) 70%, transparent);
   border-radius: 999px;
-  background: color-mix(in srgb, var(--color-bg-elevated) 45%, transparent);
-  backdrop-filter: blur(22px) saturate(1.1);
-  -webkit-backdrop-filter: blur(22px) saturate(1.1);
+  background: color-mix(in srgb, var(--color-bg-elevated) 92%, transparent);
   box-shadow: 0 8px 24px var(--color-shadow-soft);
 }
 .playback-time {

@@ -73,9 +73,7 @@ const pct = computed(() => {
   padding: 18px 20px;
   border: 1px solid color-mix(in srgb, var(--color-border) 70%, transparent);
   border-radius: 16px;
-  background: color-mix(in srgb, var(--color-bg-elevated) 42%, transparent);
-  backdrop-filter: blur(22px) saturate(1.1);
-  -webkit-backdrop-filter: blur(22px) saturate(1.1);
+  background: color-mix(in srgb, var(--color-bg-elevated) 90%, transparent);
   box-shadow: 0 12px 40px var(--color-shadow-soft);
 }
 .processing-kicker {

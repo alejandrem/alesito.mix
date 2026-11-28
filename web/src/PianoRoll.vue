@@ -473,24 +473,53 @@ function drawPianoRoll() {
 }
 
 let raf = 0
-function animate() {
-  try { drawPianoRoll() } catch (e) { console.error('PianoRoll draw error', e) }
-  raf = requestAnimationFrame(animate)
+function scheduleDraw() {
+  if (raf) return
+  raf = requestAnimationFrame(() => {
+    raf = 0
+    try { drawPianoRoll() } catch (e) { console.error('PianoRoll draw error', e) }
+  })
 }
 
+// Solo redibujamos cuando algo cambia. Antes había un bucle rAF permanente que
+// repintaba el canvas entero (grid + notas) incluso en reposo, y en WebKit eso
+// hundía la UI a ~5 fps.
+watch(
+  () => [
+    props.notes,
+    props.currentTime,
+    props.duration,
+    props.selectedIndex,
+    props.orientation,
+    props.zoom,
+    viewportWidth.value,
+  ],
+  scheduleDraw,
+)
+
+let themeObserver: MutationObserver | null = null
+
 onMounted(() => {
-  raf = requestAnimationFrame(animate)
+  scheduleDraw()
   if (viewport.value) {
     viewportWidth.value = viewport.value.clientWidth
     resizeObserver = new ResizeObserver((entries) => {
       viewportWidth.value = entries[0]?.contentRect.width ?? viewport.value?.clientWidth ?? 0
+      scheduleDraw()
     })
     resizeObserver.observe(viewport.value)
   }
+  themeObserver = new MutationObserver(scheduleDraw)
+  themeObserver.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ['data-theme'],
+  })
 })
 onBeforeUnmount(() => {
   cancelAnimationFrame(raf)
+  raf = 0
   resizeObserver?.disconnect()
+  themeObserver?.disconnect()
 })
 </script>
 
