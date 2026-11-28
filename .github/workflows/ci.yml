@@ -55,11 +55,15 @@ jobs:
 
       - name: Clippy
         if: runner.os == 'Linux'
-        run: cargo clippy --all-targets -- -D warnings
+        run: |
+          cargo clippy --all-targets -- -D warnings
+          cargo clippy --all-targets --features sqlite -- -D warnings
 
       - name: Tests (Ubuntu)
         if: runner.os == 'Linux'
-        run: cargo test
+        run: |
+          cargo test
+          cargo test --features sqlite
 
       - name: Build (Windows)
         if: runner.os == 'Windows'

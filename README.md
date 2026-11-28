@@ -110,6 +110,12 @@ Variables de entorno relevantes:
 | `MAX_AUDIO_DURATION_SECS` | `720` | Duración máxima de audio (12 min) |
 | `FLUIDSYNTH_TIMEOUT_SECS` | `120` | Timeout de render |
 | `WEB_DIST_DIR` | `../web/dist` | Si existe `index.html` ahí, el backend sirve el frontend en el mismo puerto |
+| `BIND_ADDR` | `127.0.0.1:3000` | Dirección donde escucha el backend (`0.0.0.0:3000` para exponerlo en LAN) |
+| `CORS_ALLOWED_ORIGINS` | orígenes locales + Tauri | Lista separada por comas, o `*` |
+
+El backend expone `GET /health` con `model_loaded` y `startup_error`. Si falta el
+modelo, el proceso **no muere**: queda en modo degradado y las rutas que necesitan
+el motor responden `503` con el motivo.
 
 ## Dependencia clave: `basic-pitch-rs`
 

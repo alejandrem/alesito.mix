@@ -70,6 +70,11 @@ jobs:
         working-directory: web
         run: npm ci
 
+      - name: Descargar modelo Basic Pitch
+        run: node backend/scripts/fetch-model.mjs
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Build Tauri
         uses: tauri-apps/tauri-action@v0
         env:

@@ -7,10 +7,11 @@ aprovechando el backend Rust existente.
 
 ## 11.1. Estrategia aplicada
 
-- Frontend reutilizado desde `web/` (build en `web/dist`).
+- Frontend reutilizado desde `web/` (build en `web/dist`), cargado por Tauri desde sus propios assets (sin navegar a una URL que puede no estar lista).
 - Backend Rust convertido a librería (`backend/src/lib.rs`) y reutilizado por `src-tauri`.
-- La app Tauri inicia el backend Axum en `127.0.0.1:3000` y navega el webview a esa URL.
-- SoundFont bundlada como recurso; modelo y FluidSynth con estrategia de resolución por entorno.
+- La app Tauri inicia el backend Axum en `127.0.0.1:3000`; la UI detecta que corre en Tauri y apunta las peticiones a esa URL.
+- La UI consulta `/health` y muestra un aviso claro (con reintento) si el modelo no cargó, el puerto está ocupado o el motor no responde. El backend arranca en modo degradado en vez de hacer `panic`.
+- SoundFont y modelo bundleados como recursos; FluidSynth con estrategia de resolución por entorno.
 
 ## 11.2. Lo que ya existe
 
