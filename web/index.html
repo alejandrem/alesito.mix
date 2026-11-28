@@ -9,9 +9,81 @@
     />
     <meta name="theme-color" content="#ffffff" />
     <title>alesito.mix — Piano</title>
+    <style>
+      #boot-screen {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+        color: #171717;
+        background: #ffffff;
+        text-align: center;
+      }
+      #boot-screen .boot-mark {
+        font-size: 1.4rem;
+        font-weight: 700;
+        letter-spacing: -0.03em;
+      }
+      #boot-screen .boot-mark span {
+        opacity: 0.4;
+      }
+      #boot-screen p {
+        max-width: 460px;
+        margin: 0;
+        font-size: 0.9rem;
+        line-height: 1.5;
+        color: #666666;
+      }
+      #boot-screen p.boot-error {
+        color: #8d2929;
+      }
+    </style>
   </head>
   <body>
-    <div id="app"></div>
+    <div id="app">
+      <div id="boot-screen" role="status" aria-live="polite">
+        <div class="boot-mark">alesito<span>.</span>mix</div>
+        <p id="boot-text">Cargando la interfaz…</p>
+      </div>
+    </div>
+    <script>
+      ;(function () {
+        var text = document.getElementById('boot-text')
+        var failed = false
+
+        function fail(message) {
+          if (failed) return
+          failed = true
+          if (text) {
+            text.textContent = message
+            text.className = 'boot-error'
+          }
+        }
+
+        window.addEventListener(
+          'error',
+          function (event) {
+            if (event.target && event.target.tagName === 'SCRIPT') {
+              fail('No se pudo cargar la interfaz (archivo JavaScript no encontrado).')
+            }
+          },
+          true,
+        )
+
+        window.setTimeout(function () {
+          var app = document.getElementById('app')
+          if (!app) return
+          if (app.querySelector('#boot-screen') || app.children.length === 0) {
+            fail('La interfaz no terminó de cargar. Revisa la consola o el registro de la aplicación.')
+          }
+        }, 8000)
+      })()
+    </script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

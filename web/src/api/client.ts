@@ -9,8 +9,33 @@ export interface TranscriptionJob {
   error: string | null
 }
 
-const apiBase = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '')
+function defaultApiBase(): string {
+  const configured = import.meta.env.VITE_API_BASE_URL
+  if (configured) return configured.replace(/\/$/, '')
+  // En Tauri la UI se carga desde el protocolo interno (`tauri://localhost`),
+  // así que `/api` no llega al backend. Apuntamos directo al motor local.
+  const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
+  return isTauri ? 'http://127.0.0.1:3000' : '/api'
+}
+
+const apiBase = defaultApiBase()
 export const http = axios.create({ baseURL: apiBase })
+
+export interface HealthStatus {
+  status: string
+  service: string
+  model_loaded: boolean
+  startup_error: string | null
+}
+
+export async function getHealth(signal?: AbortSignal): Promise<HealthStatus> {
+  const { data } = await http.get<HealthStatus>('/health', { signal, timeout: 4000 })
+  // Evita dar por bueno otro servicio que casualmente ocupe el puerto 3000.
+  if (!data || data.service !== 'alesito-backend') {
+    throw new Error('respuesta de health inválida')
+  }
+  return data
+}
 
 function errorMessage(err: unknown, fallback: string): string {
   if (axios.isAxiosError(err)) {

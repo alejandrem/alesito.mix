@@ -1,0 +1,67 @@
+.startup-notice {
+  position: fixed;
+  top: 14px;
+  left: 50%;
+  z-index: 1000;
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+  width: min(720px, calc(100vw - 32px));
+  padding: 12px 14px;
+  transform: translateX(-50%);
+  border: 1px solid var(--color-border-strong);
+  border-radius: 10px;
+  background: var(--color-bg-elevated);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.14);
+}
+
+.startup-notice.is-error {
+  border-color: var(--color-text-error);
+}
+
+.startup-notice-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.startup-notice-copy strong {
+  display: block;
+  font-size: 0.82rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.startup-notice.is-error .startup-notice-copy strong {
+  color: var(--color-text-error);
+}
+
+.startup-notice-copy p {
+  margin: 4px 0 0;
+  font-size: 0.86rem;
+  line-height: 1.45;
+  color: var(--color-text-muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.startup-notice-retry {
+  flex: 0 0 auto;
+  padding: 7px 12px;
+  border: 1px solid var(--color-border-inverse);
+  border-radius: 7px;
+  background: var(--color-bg-inverse);
+  color: var(--color-text-inverse);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.startup-notice-retry:hover:not(:disabled) {
+  background: var(--color-bg-inverse-hover);
+}
+
+.startup-notice-retry:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
