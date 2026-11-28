@@ -20,13 +20,24 @@ async fn main() {
         tracing::info!("frontend estático no encontrado; solo API.");
     }
 
+    if let Some(error) = state.startup_error.as_deref() {
+        tracing::error!("backend en modo degradado: {error}");
+    }
+
     let app = alesito_backend::build_router(state, web_dist);
-    let addr: SocketAddr = "0.0.0.0:3000".parse().unwrap();
+    // Por defecto solo local: la app de escritorio no debe exponerse en la LAN.
+    let addr: SocketAddr = std::env::var("BIND_ADDR")
+        .unwrap_or_else(|_| "127.0.0.1:3000".to_string())
+        .parse()
+        .expect("BIND_ADDR invalida (formato ip:puerto)");
 
     match tokio::net::TcpListener::bind(addr).await {
         Ok(listener) => {
             tracing::info!("alesito-backend escuchando en {}", addr);
-            axum::serve(listener, app).await.unwrap();
+            if let Err(error) = alesito_backend::serve_listener(app, listener).await {
+                tracing::error!(%error, "el servidor termino con error");
+                std::process::exit(1);
+            }
         }
         Err(error) => {
             tracing::error!(%addr, %error, "no se pudo iniciar el backend");

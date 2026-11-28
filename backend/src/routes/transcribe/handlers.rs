@@ -10,12 +10,16 @@ use crate::error::{AppError, AppResult};
 use crate::state::{AppState, JobStatus};
 
 use super::dto::{note_to_dto, JobResponse, NoteDto, TranscriptionOptions, TranscriptionQuery};
-use super::jobs::{enqueue_existing_transcription, enqueue_new_transcription, ensure_job_capacity};
+use super::jobs::{
+    enqueue_existing_transcription, enqueue_new_transcription, ensure_job_capacity,
+    ensure_model_ready,
+};
 
 pub async fn create_transcription(
     State(state): State<AppState>,
     multipart: Multipart,
 ) -> AppResult<Json<serde_json::Value>> {
+    ensure_model_ready(&state)?;
     ensure_job_capacity(&state).await?;
     let job_id = Uuid::new_v4();
     let (audio_path, options) = parse_multipart_upload(&state, job_id, multipart).await?;
@@ -27,6 +31,7 @@ pub async fn create_transcription_audio(
     Query(query): Query<TranscriptionQuery>,
     body: Body,
 ) -> AppResult<Json<serde_json::Value>> {
+    ensure_model_ready(&state)?;
     ensure_job_capacity(&state).await?;
     let job_id = Uuid::new_v4();
     let audio_path = state.temp_dir.join(format!("{job_id}.audio"));
@@ -281,6 +286,7 @@ pub async fn retranscribe_job(
     Path(id): Path<Uuid>,
     Query(query): Query<TranscriptionQuery>,
 ) -> AppResult<Json<serde_json::Value>> {
+    ensure_model_ready(&state)?;
     ensure_job_capacity(&state).await?;
     let audio_path = prepare_retranscribe(&state, id).await?;
     let options = query.apply(TranscriptionOptions::default());

@@ -20,6 +20,14 @@ pub async fn ensure_job_capacity(state: &AppState) -> AppResult<()> {
     )))
 }
 
+/// Falla rápido y con un mensaje útil si el modelo no se pudo cargar al inicio.
+pub fn ensure_model_ready(state: &AppState) -> AppResult<()> {
+    if state.model_loaded() {
+        return Ok(());
+    }
+    Err(AppError::Unavailable(state.model_error()))
+}
+
 pub fn cleanup_job_files(job: &Job) {
     remove_path(job.audio_path.as_ref());
     remove_path(job.rendered_audio.as_ref());
@@ -186,7 +194,10 @@ async fn run_transcriber(
     audio_path: &Path,
     options: TranscriptionOptions,
 ) -> Result<basic_pitch_transcription::TranscriptionResult, String> {
-    let mut transcriber = (*state.transcriber).clone();
+    let Some(transcriber) = state.transcriber.as_ref() else {
+        return Err(state.model_error());
+    };
+    let mut transcriber = (**transcriber).clone();
     apply_options(&mut transcriber, options);
     let path = audio_path.to_path_buf();
     let outcome = tokio::task::spawn_blocking(move || transcriber.transcribe(&path)).await;
@@ -217,41 +228,56 @@ async fn apply_transcription_outcome(
     outcome: Result<basic_pitch_transcription::TranscriptionResult, String>,
     progress_tx: &tokio::sync::broadcast::Sender<ProgressEvent>,
 ) {
-    let mut jobs = state.jobs.write().await;
-    let Some(job) = jobs.get_mut(&job_id) else {
-        return;
+    let result = match outcome {
+        Ok(result) => result,
+        Err(message) => {
+            let mut jobs = state.jobs.write().await;
+            if let Some(job) = jobs.get_mut(&job_id) {
+                finalize_failure(job, message, progress_tx);
+            }
+            return;
+        }
     };
-    match outcome {
-        Ok(result) => finalize_success(state, job, job_id, result, progress_tx),
-        Err(message) => finalize_failure(job, message, progress_tx),
-    }
-}
 
-fn finalize_success(
-    state: &AppState,
-    job: &mut Job,
-    job_id: Uuid,
-    result: basic_pitch_transcription::TranscriptionResult,
-    progress_tx: &tokio::sync::broadcast::Sender<ProgressEvent>,
-) {
-    render_job_audio(state, job, job_id, &result.midi_data);
     let notes = result.notes.len();
     let duration = result.duration_seconds;
+    let midi_data = result.midi_data.clone();
+
+    // Renderizar fuera del lock y en un hilo bloqueante: FluidSynth puede tardar
+    // hasta `fluidsynth_timeout_secs` y no debe congelar el resto de la API.
+    let wav_path = state.temp_dir.join(format!("{job_id}.wav"));
+    let soundfont = state.soundfont.clone();
+    let timeout_secs = state.config.fluidsynth_timeout_secs;
+    let render_path = wav_path.clone();
+    let render = tokio::task::spawn_blocking(move || {
+        crate::audio::render_midi_to_wav(&midi_data, &soundfont, &render_path, timeout_secs)
+    })
+    .await;
+
+    let mut jobs = state.jobs.write().await;
+    let Some(job) = jobs.get_mut(&job_id) else {
+        let _ = std::fs::remove_file(&wav_path);
+        return;
+    };
     job.result = Some(result);
     job.status = JobStatus::Done;
-    let _ = progress_tx.send(ProgressEvent::Done { notes, duration });
-}
-
-fn render_job_audio(state: &AppState, job: &mut Job, job_id: Uuid, midi_data: &[u8]) {
-    let wav_path = state.temp_dir.join(format!("{job_id}.wav"));
-    let timeout_secs = state.config.fluidsynth_timeout_secs;
-    match crate::audio::render_midi_to_wav(midi_data, &state.soundfont, &wav_path, timeout_secs) {
-        Ok(()) => job.rendered_audio = Some(wav_path),
-        Err(error) => {
+    match render {
+        Ok(Ok(())) => {
+            job.rendered_audio = Some(wav_path);
+            job.error = None;
+        }
+        Ok(Err(error)) => {
             let _ = std::fs::remove_file(&wav_path);
             job.error = Some(format!("transcripción lista; audio no disponible: {error}"));
         }
+        Err(error) => {
+            let _ = std::fs::remove_file(&wav_path);
+            job.error = Some(format!(
+                "transcripción lista; audio no disponible: tarea cancelada: {error}"
+            ));
+        }
     }
+    let _ = progress_tx.send(ProgressEvent::Done { notes, duration });
 }
 
 fn finalize_failure(

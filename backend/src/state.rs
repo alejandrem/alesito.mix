@@ -113,23 +113,72 @@ pub struct Job {
 
 #[derive(Clone)]
 pub struct AppState {
-    pub transcriber: Arc<Transcriber>,
+    /// `None` cuando el modelo no se pudo cargar. El servidor sigue vivo para
+    /// poder informar el problema por `/health` en lugar de morir al arrancar.
+    pub transcriber: Option<Arc<Transcriber>>,
+    /// Errores de arranque (modelo, directorio temporal, ...) para mostrar en UI.
+    pub startup_error: Option<String>,
     pub jobs: Arc<RwLock<HashMap<Uuid, Job>>>,
     pub audio_render_slots: Arc<Semaphore>,
     pub temp_dir: PathBuf,
     pub soundfont: PathBuf,
     pub config: ServerConfig,
+    #[cfg(feature = "sqlite")]
+    pub db: Option<Arc<crate::db::Database>>,
 }
 
 impl AppState {
-    pub fn new(transcriber: Transcriber, temp_dir: PathBuf, soundfont: PathBuf) -> Self {
+    pub fn new(transcriber: Option<Transcriber>, temp_dir: PathBuf, soundfont: PathBuf) -> Self {
         Self {
-            transcriber: Arc::new(transcriber),
+            transcriber: transcriber.map(Arc::new),
+            startup_error: None,
             jobs: Arc::new(RwLock::new(HashMap::new())),
             audio_render_slots: Arc::new(Semaphore::new(2)),
             temp_dir,
             soundfont,
             config: ServerConfig::default(),
+            #[cfg(feature = "sqlite")]
+            db: None,
         }
+    }
+
+    /// `true` si el motor de transcripción está disponible.
+    pub fn model_loaded(&self) -> bool {
+        self.transcriber.is_some()
+    }
+
+    /// Mensaje legible para la UI cuando el motor no está disponible.
+    pub fn model_error(&self) -> String {
+        self.startup_error
+            .clone()
+            .unwrap_or_else(|| "el modelo Basic Pitch no está cargado".to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AppState;
+    use std::path::PathBuf;
+
+    #[test]
+    fn estado_degradado_sin_modelo_reporta_error() {
+        let state = AppState::new(
+            None,
+            std::env::temp_dir(),
+            PathBuf::from("soundfont-inexistente.sf2"),
+        );
+        assert!(!state.model_loaded());
+        assert!(state.model_error().contains("modelo"));
+    }
+
+    #[test]
+    fn estado_degradado_conserva_el_error_de_arranque() {
+        let mut state = AppState::new(
+            None,
+            std::env::temp_dir(),
+            PathBuf::from("soundfont-inexistente.sf2"),
+        );
+        state.startup_error = Some("falta el modelo".to_string());
+        assert_eq!(state.model_error(), "falta el modelo");
     }
 }
