@@ -1,5 +1,7 @@
 import { onBeforeUnmount } from 'vue'
 import {
+  createSong,
+  createSongVersion,
   getJob,
   getJobAudio,
   getMidiFile,
@@ -59,6 +61,55 @@ export function useTranscriptionFlow(options: { onBeforeNewFile: () => void }) {
 
   let activeRequest: AbortController | null = null
   let fileSelectionId = 0
+  let versionCount = 0
+
+  async function ensureSong(): Promise<string | null> {
+    if (store.currentSongId) return store.currentSongId
+    if (!store.selectedFile) return null
+    try {
+      const song = await createSong({
+        name: store.selectedFile.name.replace(/\.[^.]+$/, ''),
+        bpm: store.bpm || null,
+        duration_seconds: store.durationSeconds || null,
+      })
+      if (!song) return null
+      store.currentSongId = song.id
+      versionCount = 0
+      return song.id
+    } catch {
+      return null
+    }
+  }
+
+  async function saveVersion(label: string): Promise<void> {
+    const songId = await ensureSong()
+    if (!songId || store.notes.length === 0) return
+    try {
+      let midiBlob: number[] | null = null
+      if (store.jobId) {
+        try {
+          const midi = await getMidiFile(store.jobId)
+          midiBlob = Array.from(new Uint8Array(await midi.arrayBuffer()))
+        } catch {
+          midiBlob = null
+        }
+      } else if (store.fileKind === 'midi' && store.selectedFile) {
+        try {
+          midiBlob = Array.from(new Uint8Array(await store.selectedFile.arrayBuffer()))
+        } catch {
+          midiBlob = null
+        }
+      }
+      const version = await createSongVersion(songId, {
+        label,
+        notes_json: JSON.stringify(store.notes),
+        midi_blob: midiBlob,
+      })
+      if (version) versionCount += 1
+    } catch {
+      // La persistencia es best-effort: no debe romper el flujo principal.
+    }
+  }
 
   function currentTranscribeOptions(): TranscribeOptions {
     return {
@@ -80,6 +131,7 @@ export function useTranscriptionFlow(options: { onBeforeNewFile: () => void }) {
     clearActiveRequest()
     options.onBeforeNewFile()
     store.clearFileState()
+    versionCount = 0
     store.selectedFile = file
     store.statusMessage = 'Carga un archivo MIDI o MP3 para empezar.'
     return selectionId
@@ -132,6 +184,7 @@ export function useTranscriptionFlow(options: { onBeforeNewFile: () => void }) {
       store.revokeAudioSource()
       store.audioSource = URL.createObjectURL(renderedAudio)
       store.statusMessage = `MIDI listo · ${parsed.notes.length} notas`
+      await saveVersion('Inicial')
     } catch (error) {
       if (selectionId !== fileSelectionId || controller.signal.aborted) return
       const message = error instanceof Error ? error.message : 'No se pudo procesar el MIDI.'
@@ -197,6 +250,7 @@ export function useTranscriptionFlow(options: { onBeforeNewFile: () => void }) {
         store.statusMessage = store.audioSource
           ? `Transcripción lista · ${store.notes.length} notas`
           : 'Transcripción lista · audio no disponible'
+        await saveVersion('Inicial')
       }
     } catch (error) {
       if (!controller.signal.aborted) {
@@ -269,6 +323,7 @@ export function useTranscriptionFlow(options: { onBeforeNewFile: () => void }) {
         store.statusMessage = store.audioSource
           ? `Transcripción lista · ${store.notes.length} notas`
           : 'Transcripción lista · audio no disponible'
+        await saveVersion('Ajustes aplicados')
       }
     } catch (error) {
       if (!controller.signal.aborted) {
@@ -305,6 +360,7 @@ export function useTranscriptionFlow(options: { onBeforeNewFile: () => void }) {
       if (opts?.preserveTime != null) {
         store.currentTime = opts.preserveTime
       }
+      await saveVersion(`Edición ${versionCount + 1}`)
     } catch (error) {
       if (!controller.signal.aborted) {
         store.errorMessage = error instanceof Error ? error.message : 'No se pudieron guardar las notas.'

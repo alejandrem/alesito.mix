@@ -105,7 +105,7 @@ async function checkHealth(isRetry = false) {
       if (!backendError.value) {
         backendState.value = 'offline'
         backendMessage.value =
-          'No se pudo conectar con el motor local en 127.0.0.1:3000. Revisa el registro de la app e inténtalo de nuevo.'
+          'No se pudo conectar con el motor local. Revisa el registro de la app e inténtalo de nuevo.'
       }
       return
     }

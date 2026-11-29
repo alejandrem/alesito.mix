@@ -26,6 +26,7 @@ export const useTranscriptionStore = defineStore('transcription', () => {
   const selectedFile = ref<File | null>(null)
   const fileKind = ref<FileKind>(null)
   const jobId = ref<string | null>(null)
+  const currentSongId = ref<string | null>(null)
   const status = ref<JobStatus>('idle')
   const statusMessage = ref('Carga un archivo MIDI o MP3 para empezar.')
   const errorMessage = ref('')
@@ -61,6 +62,7 @@ export const useTranscriptionStore = defineStore('transcription', () => {
     selectedFile.value = null
     fileKind.value = null
     jobId.value = null
+    currentSongId.value = null
     status.value = 'idle'
     notes.value = []
     durationSeconds.value = 0
@@ -100,6 +102,7 @@ export const useTranscriptionStore = defineStore('transcription', () => {
     selectedFile,
     fileKind,
     jobId,
+    currentSongId,
     status,
     statusMessage,
     errorMessage,

@@ -49,6 +49,10 @@ sudo pacman -S fluidsynth soxr pkgconf
 
 # Debian / Ubuntu
 sudo apt install fluidsynth libsoxr-dev pkg-config
+
+#windows
+
+choco install fluidsynth
 ```
 
 ## Quickstart (web + backend)
@@ -60,14 +64,14 @@ sudo apt install fluidsynth libsoxr-dev pkg-config
 git clone https://github.com/alejandrem/alesito.mix.git
 cd alesito.mix
 
-# 2) Instala dependencias del frontend
-cd web && npm install && cd ..
-
 # 3) Descarga el modelo desde GitHub Releases (una vez)
-./backend/scripts/update-model.sh
+./backend/scripts/modelo.sh
+
+# 2) Instala dependencias del frontend
+cd web && npm install
 
 # 4) Levanta web + backend
-cd web && npm run dev
+npm run dev
 ```
 
 > No necesitas tener `basic-pitch-rs` clonado localmente: el código Rust de los crates se descarga desde GitHub por Cargo (`git + rev` en `backend/Cargo.toml`), y los pesos del modelo se descargan desde Releases con el script.
@@ -78,19 +82,16 @@ Comandos útiles:
 
 ```bash
 # Actualizar modelo a la última release
-./backend/scripts/update-model.sh
+./backend/scripts/modelo.sh
 
 # Actualizar modelo a una release específica
-./backend/scripts/update-model.sh v0.1.0
+./backend/scripts/modelo.sh v0.1.0
 
 # Solo frontend
 cd web && npm run dev:web
 
 # Solo backend
 cd backend && cargo run --release
-
-# Tests web
-cd web && npm test
 
 # Build web
 cd web && npm run build
@@ -144,10 +145,10 @@ Descargar/actualizar modelo (un comando):
 
 ```bash
 # Última release
-./backend/scripts/update-model.sh
+./backend/scripts/modelo.sh
 
 # Release específica
-./backend/scripts/update-model.sh v0.1.0
+./backend/scripts/modelo.sh v0.1.0
 ```
 
 El script descarga los assets (`cqt_kernels.safetensors`, `model.safetensors`, `model_config.json`, `SHA256SUMS`, `source_metadata.json`), verifica `sha256sum` y los instala en `backend/models/basic-pitch/icassp-2022/`. Esa carpeta está ignorada por git.

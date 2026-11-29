@@ -45,11 +45,13 @@ fn allowed_origins() -> AllowOrigin {
     if trimmed == "*" {
         return AllowOrigin::any();
     }
-    let origins = parse_origins(trimmed);
-    if origins.is_empty() {
-        return AllowOrigin::list(default_origins());
-    }
-    AllowOrigin::list(origins)
+    let configured = parse_origins(trimmed);
+    AllowOrigin::predicate(move |origin: &HeaderValue, _request_parts| {
+        if configured.iter().any(|allowed| allowed == origin) {
+            return true;
+        }
+        is_local_origin(origin)
+    })
 }
 
 fn parse_origins(raw: &str) -> Vec<HeaderValue> {
@@ -60,22 +62,25 @@ fn parse_origins(raw: &str) -> Vec<HeaderValue> {
         .collect()
 }
 
-fn default_origins() -> Vec<HeaderValue> {
-    [
-        // Desarrollo web (Vite).
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-        // WebView de Tauri v2: Linux/macOS usan el esquema `tauri://` y
-        // Windows usa `http(s)://tauri.localhost`.
-        "tauri://localhost",
-        "http://tauri.localhost",
-        "https://tauri.localhost",
-    ]
-    .into_iter()
-    .filter_map(|v| v.parse::<HeaderValue>().ok())
-    .collect()
+fn is_local_origin(origin: &HeaderValue) -> bool {
+    let Ok(origin) = origin.to_str() else {
+        return false;
+    };
+    if matches!(
+        origin,
+        "tauri://localhost" | "http://tauri.localhost" | "https://tauri.localhost"
+    ) {
+        return true;
+    }
+    let Some(rest) = origin
+        .strip_prefix("http://localhost")
+        .or_else(|| origin.strip_prefix("http://127.0.0.1"))
+        .or_else(|| origin.strip_prefix("https://localhost"))
+        .or_else(|| origin.strip_prefix("https://127.0.0.1"))
+    else {
+        return false;
+    };
+    rest.is_empty() || rest.starts_with(':')
 }
 
 pub fn build_router(state: AppState, web_dist_path: Option<PathBuf>) -> Router {

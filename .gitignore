@@ -25,3 +25,16 @@ backend/models/
 # Tauri generated/build artifacts
 src-tauri/gen/
 src-tauri/tmp/
+
+# Node / web build artifacts
+node_modules/
+web/node_modules/
+web/dist/
+web/.vite/
+web/test-results/
+web/playwright-report/
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.log

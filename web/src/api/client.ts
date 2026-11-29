@@ -9,17 +9,78 @@ export interface TranscriptionJob {
   error: string | null
 }
 
-function defaultApiBase(): string {
-  const configured = import.meta.env.VITE_API_BASE_URL
-  if (configured) return configured.replace(/\/$/, '')
-  // En Tauri la UI se carga desde el protocolo interno (`tauri://localhost`),
-  // así que `/api` no llega al backend. Apuntamos directo al motor local.
-  const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
-  return isTauri ? 'http://127.0.0.1:3000' : '/api'
+type TauriInternals = {
+  invoke: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>
 }
 
-const apiBase = defaultApiBase()
-export const http = axios.create({ baseURL: apiBase })
+function tauriInternals(): TauriInternals | null {
+  if (typeof window === 'undefined') return null
+  return (window as unknown as { __TAURI_INTERNALS__?: TauriInternals }).__TAURI_INTERNALS__ ?? null
+}
+
+let resolvedApiBase: string | null = null
+let resolvingApiBase: Promise<string> | null = null
+
+function normalizeBase(url: string): string {
+  return url.replace(/\/$/, '')
+}
+
+async function resolveApiBase(): Promise<string> {
+  if (resolvedApiBase) return resolvedApiBase
+  if (resolvingApiBase) return resolvingApiBase
+
+  resolvingApiBase = (async () => {
+    const configured = import.meta.env.VITE_API_BASE_URL
+    if (configured) return normalizeBase(configured)
+
+    const internals = tauriInternals()
+    if (internals) {
+      const injected = (window as unknown as { __ALESITO_BACKEND_URL__?: string }).__ALESITO_BACKEND_URL__
+      if (typeof injected === 'string' && injected) return normalizeBase(injected)
+      try {
+        const fromTauri = await internals.invoke<string | null>('backend_url')
+        if (typeof fromTauri === 'string' && fromTauri) return normalizeBase(fromTauri)
+      } catch {
+        // El backend puede no haber publicado el puerto todavía; se reintenta en la próxima request.
+      }
+      return 'http://127.0.0.1:3000'
+    }
+
+    return '/api'
+  })()
+
+  try {
+    const base = await resolvingApiBase
+    // En Tauri no cacheamos el fallback: el puerto dinámico puede llegar después.
+    if (!tauriInternals() || base !== 'http://127.0.0.1:3000') {
+      resolvedApiBase = base
+    }
+    return base
+  } finally {
+    resolvingApiBase = null
+  }
+}
+
+export function getApiBase(): string {
+  if (resolvedApiBase) return resolvedApiBase
+  const configured = import.meta.env.VITE_API_BASE_URL
+  if (configured) return normalizeBase(configured)
+  const injected = typeof window !== 'undefined'
+    ? (window as unknown as { __ALESITO_BACKEND_URL__?: string }).__ALESITO_BACKEND_URL__
+    : undefined
+  if (typeof injected === 'string' && injected) {
+    resolvedApiBase = normalizeBase(injected)
+    return resolvedApiBase
+  }
+  return tauriInternals() ? 'http://127.0.0.1:3000' : '/api'
+}
+
+export const http = axios.create()
+
+http.interceptors.request.use(async (config) => {
+  config.baseURL = await resolveApiBase()
+  return config
+})
 
 export interface HealthStatus {
   status: string
@@ -126,8 +187,68 @@ export async function getJobAudio(jobId: string, signal: AbortSignal): Promise<B
   }
 }
 
+export interface Song {
+  id: string
+  name: string
+  created_at: string
+  original_audio_path: string | null
+  bpm: number | null
+  duration_seconds: number | null
+}
+
+export interface SongVersion {
+  id: string
+  song_id: string
+  label: string
+  notes_json: string
+  midi_blob: number[] | null
+  rendered_audio_path: string | null
+  created_at: string
+}
+
+export interface NewSong {
+  name: string
+  original_audio_path?: string | null
+  bpm?: number | null
+  duration_seconds?: number | null
+}
+
+export interface NewSongVersion {
+  label: string
+  notes_json: string
+  midi_blob?: number[] | null
+  rendered_audio_path?: string | null
+}
+
+function isSqliteUnavailable(err: unknown): boolean {
+  return axios.isAxiosError(err) && err.response?.status === 400
+    && typeof (err.response.data as { error?: string } | undefined)?.error === 'string'
+    && ((err.response.data as { error?: string }).error ?? '').includes('sqlite no habilitado')
+}
+
+export async function createSong(input: NewSong): Promise<Song | null> {
+  try {
+    const { data } = await http.post<Song>('/songs', input)
+    return data
+  } catch (err) {
+    if (isSqliteUnavailable(err)) return null
+    throw new Error(errorMessage(err, 'No se pudo guardar la canción'))
+  }
+}
+
+export async function createSongVersion(songId: string, input: NewSongVersion): Promise<SongVersion | null> {
+  try {
+    const { data } = await http.post<SongVersion>(`/songs/${encodeURIComponent(songId)}/versions`, input)
+    return data
+  } catch (err) {
+    if (isSqliteUnavailable(err)) return null
+    throw new Error(errorMessage(err, 'No se pudo guardar la versión'))
+  }
+}
+
 export function wsJobUrl(jobId: string): string {
+  const base = getApiBase()
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-  if (apiBase.startsWith('http')) return `${apiBase.replace(/^http/, 'ws')}/ws/${encodeURIComponent(jobId)}`
-  return `${proto}//${window.location.host}${apiBase}/ws/${encodeURIComponent(jobId)}`
+  if (base.startsWith('http')) return `${base.replace(/^http/, 'ws')}/ws/${encodeURIComponent(jobId)}`
+  return `${proto}//${window.location.host}${base}/ws/${encodeURIComponent(jobId)}`
 }

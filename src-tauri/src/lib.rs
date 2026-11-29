@@ -6,8 +6,11 @@ use std::sync::{Arc, Mutex};
 
 use tauri::Manager;
 
-fn backend_addr() -> SocketAddr {
-    "127.0.0.1:3000".parse().expect("direccion valida")
+fn preferred_backend_addr() -> SocketAddr {
+    std::env::var("BIND_ADDR")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or_else(|| "127.0.0.1:0".parse().expect("direccion valida"))
 }
 
 /// En Linux, el renderer DMABUF de WebKitGTK puede provocar segfaults o
@@ -142,18 +145,23 @@ fn set_default_temp_dir(app: &tauri::App) {
     std::env::set_var("TEMP_DIR", temp_dir);
 }
 
-/// Estado compartido del arranque del backend. Guarda el último error para que
-/// el frontend pueda consultarlo aunque el webview cargue tarde (el evento
-/// `alesito-backend-error` se pierde si aún no hay página montada).
+/// Estado compartido del arranque del backend. Guarda el último error y la URL
+/// real para que el frontend pueda consultarlos aunque el webview cargue tarde.
 #[derive(Clone, Default)]
 struct BackendRuntime {
     error: Arc<Mutex<Option<String>>>,
     running: Arc<AtomicBool>,
+    url: Arc<Mutex<Option<String>>>,
 }
 
 #[tauri::command]
 fn startup_error(runtime: tauri::State<'_, BackendRuntime>) -> Option<String> {
     runtime.error.lock().ok().and_then(|error| error.clone())
+}
+
+#[tauri::command]
+fn backend_url(runtime: tauri::State<'_, BackendRuntime>) -> Option<String> {
+    runtime.url.lock().ok().and_then(|url| url.clone())
 }
 
 /// Permite al botón "Reintentar" volver a levantar el backend si el primer
@@ -180,43 +188,68 @@ fn spawn_backend(app: tauri::AppHandle, runtime: BackendRuntime) {
     if let Ok(mut slot) = runtime.error.lock() {
         *slot = None;
     }
+    if let Ok(mut slot) = runtime.url.lock() {
+        *slot = None;
+    }
     tauri::async_runtime::spawn(async move {
-        if let Err(error) = run_backend().await {
-            tracing::error!("no se pudo iniciar el backend: {error}");
-            if let Ok(mut slot) = runtime.error.lock() {
-                *slot = Some(error.clone());
+        match run_backend(&app, &runtime).await {
+            Ok(addr) => {
+                let url = format!("http://{addr}");
+                tracing::info!("backend listo en {url}");
+                if let Ok(mut slot) = runtime.url.lock() {
+                    *slot = Some(url.clone());
+                }
+                if let Ok(mut slot) = runtime.error.lock() {
+                    *slot = None;
+                }
+                inject_backend_url(&app, &url).await;
+                runtime.running.store(false, Ordering::SeqCst);
             }
-            runtime.running.store(false, Ordering::SeqCst);
-            notify_window_error(&app, &error).await;
-        } else {
-            runtime.running.store(false, Ordering::SeqCst);
+            Err(error) => {
+                tracing::error!("no se pudo iniciar el backend: {error}");
+                if let Ok(mut slot) = runtime.error.lock() {
+                    *slot = Some(error.clone());
+                }
+                runtime.running.store(false, Ordering::SeqCst);
+                notify_window_error(&app, &error).await;
+            }
         }
     });
 }
 
-async fn run_backend() -> Result<(), String> {
-    let addr = backend_addr();
-    // Si el puerto acaba de quedar libre (TIME_WAIT, otra instancia cerrándose),
-    // reintentamos unos segundos en vez de fallar al primer intento.
+async fn run_backend(app: &tauri::AppHandle, runtime: &BackendRuntime) -> Result<SocketAddr, String> {
+    let addr = preferred_backend_addr();
     let listener = bind_with_retry(addr)
         .await
         .map_err(|error| format!("no se pudo abrir {addr}: {error}"))?;
-    tracing::info!("backend escuchando en {addr}");
+    let bound_addr = listener
+        .local_addr()
+        .map_err(|error| format!("no se pudo obtener la dirección del backend: {error}"))?;
+    let url = format!("http://{bound_addr}");
+    if let Ok(mut slot) = runtime.url.lock() {
+        *slot = Some(url.clone());
+    }
+    inject_backend_url(app, &url).await;
+    tracing::info!("backend escuchando en {bound_addr}");
     let state = alesito_backend::create_state().await;
     alesito_backend::spawn_cleanup_task(state.clone());
     let web_dist = alesito_backend::resolve_web_dist_dir();
-    let app = alesito_backend::build_router(state, web_dist);
-    alesito_backend::serve_listener(app, listener)
+    let app_router = alesito_backend::build_router(state, web_dist);
+    alesito_backend::serve_listener(app_router, listener)
         .await
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+    Ok(bound_addr)
 }
 
 async fn bind_with_retry(addr: SocketAddr) -> std::io::Result<tokio::net::TcpListener> {
     let mut last_error = None;
-    for attempt in 0..20u32 {
+    let attempts = if addr.port() == 0 { 1 } else { 20 };
+    for attempt in 0..attempts {
         match tokio::net::TcpListener::bind(addr).await {
             Ok(listener) => return Ok(listener),
-            Err(error) if error.kind() == std::io::ErrorKind::AddrInUse && attempt < 19 => {
+            Err(error)
+                if error.kind() == std::io::ErrorKind::AddrInUse && attempt + 1 < attempts =>
+            {
                 last_error = Some(error);
                 tokio::time::sleep(std::time::Duration::from_millis(250)).await;
             }
@@ -226,16 +259,24 @@ async fn bind_with_retry(addr: SocketAddr) -> std::io::Result<tokio::net::TcpLis
     Err(last_error.unwrap_or_else(|| std::io::Error::other("no se pudo abrir el puerto")))
 }
 
+async fn inject_backend_url(app: &tauri::AppHandle, url: &str) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let message = serde_json::to_string(url).unwrap_or_else(|_| "\"\"".to_string());
+    let script = format!("window.__ALESITO_BACKEND_URL__ = {message};");
+    for delay_ms in [0u64, 200, 800, 2000] {
+        if delay_ms > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
+        }
+        let _ = window.eval(&script);
+    }
+}
+
 /// Si el backend no arranca, el webview sigue mostrando la UI (cargada desde
 /// Tauri). Dejamos el error en el título y en `window` para que la interfaz lo
 /// muestre en cuanto termine de montar.
 async fn notify_window_error(app: &tauri::AppHandle, error: &str) {
-    // Si ya hay un backend sano escuchando (otra instancia de la app), no tiene
-    // sentido tapar la UI con un error: el frontend puede usarlo.
-    if backend_is_healthy().await {
-        tracing::warn!("el puerto ya lo sirve otro backend sano; se reutiliza");
-        return;
-    }
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
@@ -252,24 +293,6 @@ async fn notify_window_error(app: &tauri::AppHandle, error: &str) {
         }
         let _ = window.eval(&script);
     }
-}
-
-/// Comprueba si el puerto ya lo sirve un backend de alesito.mix (por ejemplo,
-/// otra instancia de la app). Evita mostrar un error de puerto ocupado cuando
-/// en realidad hay un motor sano disponible.
-async fn backend_is_healthy() -> bool {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-    let Ok(mut stream) = tokio::net::TcpStream::connect(backend_addr()).await else {
-        return false;
-    };
-    let request = b"GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
-    if stream.write_all(request).await.is_err() {
-        return false;
-    }
-    let mut response = Vec::new();
-    let _ = stream.take(8192).read_to_end(&mut response).await;
-    String::from_utf8_lossy(&response).contains("alesito-backend")
 }
 
 fn init_logging(app: &tauri::App) {
@@ -344,6 +367,7 @@ pub fn run() {
         .manage(runtime.clone())
         .invoke_handler(tauri::generate_handler![
             startup_error,
+            backend_url,
             retry_backend,
             backend_ok
         ])

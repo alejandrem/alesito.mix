@@ -19,7 +19,7 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self' tauri: asset: http://tauri.localhost https://tauri.localhost; img-src 'self' data: blob: asset: http://tauri.localhost https://tauri.localhost; media-src 'self' blob: data: http://127.0.0.1:* http://localhost:*; connect-src 'self' http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:* tauri: ipc: http://tauri.localhost https://tauri.localhost; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:;"
     }
   },
   "bundle": {
