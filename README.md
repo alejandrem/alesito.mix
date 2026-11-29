@@ -1,8 +1,16 @@
 # alesito.mix
 
-Transcriptor de audio a MIDI con visualización tipo piano roll. El proyecto está en transición desde un prototipo de escritorio (Python/PyQt6) hacia una arquitectura web: **backend Rust (Axum)** + **frontend Vue 3 + TypeScript + Vite**.
+Transcriptor de audio a MIDI con visualización tipo piano roll. El proyecto está en transición desde un prototipo de escritorio (Python/PyQt6) hacia una arquitectura web: **backend Rust (Axum)** + **frontend Vue 3 + TypeScript + Vite**, con wrapper desktop en **Tauri v2**.
 
-> Estado: **en desarrollo activo**. La dirección principal actual es `backend/` + `web/`. La carpeta `basic-pitch-py/` es **legacy congelado**: se conserva solo como referencia del prototipo de escritorio y no recibirá nuevas funciones.
+
+![alt text](assets/amaris.gif)
+
+![alt text](assets/alesitomix.png)
+
+
+La UI permite eliminar y editar notas en tiempo real
+
+> Estado: **en desarrollo activo**. La dirección principal actual es `backend/` + `web/` + `src-tauri/`. La carpeta `basic-pitch-py/` es **legacy congelado**: se conserva solo como referencia del prototipo de escritorio y no recibirá nuevas funciones.
 
 ## Qué hace hoy
 
@@ -10,22 +18,34 @@ Transcriptor de audio a MIDI con visualización tipo piano roll. El proyecto est
 - **API backend** para crear jobs de transcripción, consultar estado, obtener notas, descargar MIDI y renderizar audio.
 - **Frontend web** para cargar audio/MIDI, visualizar notas en un piano roll y reproducir audio renderizado.
 - **Render MIDI → WAV** en backend con FluidSynth y SoundFont propia (`backend/assets/TimGM6mb.sf2`).
+- **Desktop Tauri**: empaqueta frontend + backend embebido, usa puerto local dinámico por defecto y persistencia SQLite en app data.
 
 ## Estructura del repo
 
 ```text
 .
-├── backend/                 # API Rust (Axum, Tokio)
-│   ├── assets/              # SoundFont y licencias para render
+├── backend/                 # API Rust (Axum, Tokio) - ver backend/README.md
+│   ├── assets/              # SoundFont y licencias
+│   ├── migrations/          # Migraciones SQLite
+│   ├── scripts/             # modelo.sh, utilidades
 │   └── src/
-│       ├── routes/          # /health, /transcribe, /jobs/:id/*
+│       ├── server/          # bootstrap, router, CORS, frontend estático, cleanup
+│       ├── routes/          # health, audio, songs, transcribe
 │       ├── audio.rs
+│       ├── db.rs            # SQLite (feature sqlite)
 │       ├── state.rs
 │       └── main.rs
 ├── web/                     # Frontend Vue 3 + TS + Vite
 │   ├── src/
+│   │   ├── app/             # Dashboard, piano roll, flujos
+│   │   ├── api/
+│   │   ├── composables/
+│   │   └── stores/
 │   ├── tests/
 │   └── scripts/dev.js       # Levanta web + backend juntos
+├── src-tauri/               # Wrapper desktop Tauri v2 - ver src-tauri/README.md
+│   └── src/
+│       └── desktop_runtime/ # backend embebido, paths, logging
 ├── basic-pitch-py/          # Prototipo desktop PyQt6 (legacy/referencia)
 ├── doc/plan-web/            # Plan de migración por fases
 └── README.md
@@ -38,7 +58,7 @@ Transcriptor de audio a MIDI con visualización tipo piano roll. El proyecto est
 - **Rust** estable (edition 2021, recomendado toolchain reciente).
 - **Node.js** + npm.
 - **FluidSynth** instalado en el sistema (el backend lo usa para renderizar MIDI a WAV).
-- **libsoxr** y `pkg-config` (requerido por `basic-pitch-rs` para remuestreo de alta calidad).
+- **libsoxr** y `pkg-config` (requerido por `basic-pitch-rs`).
 - **Modelo de Basic Pitch** disponible localmente (`MODEL_DIR`).
 
 Dependencias de sistema típicas:
@@ -50,120 +70,73 @@ sudo pacman -S fluidsynth soxr pkgconf
 # Debian / Ubuntu
 sudo apt install fluidsynth libsoxr-dev pkg-config
 
-#windows
-
+# Windows (Chocolatey)
 choco install fluidsynth
 ```
 
 ## Quickstart (web + backend)
 
-### En esta PC / setup limpio
-
 ```bash
-# 1) Clona el repo (en otra PC)
+# 1) Clonar
 git clone https://github.com/alejandrem/alesito.mix.git
 cd alesito.mix
 
-# 3) Descarga el modelo desde GitHub Releases (una vez)
+# 2) Descargar modelo (una vez)
 ./backend/scripts/modelo.sh
 
-# 2) Instala dependencias del frontend
+# 3) Instalar dependencias del frontend
 cd web && npm install
 
-# 4) Levanta web + backend
+# 4) Levantar web + backend
 npm run dev
 ```
 
-> No necesitas tener `basic-pitch-rs` clonado localmente: el código Rust de los crates se descarga desde GitHub por Cargo (`git + rev` en `backend/Cargo.toml`), y los pesos del modelo se descargan desde Releases con el script.
+> No necesitas tener `basic-pitch-rs` clonado localmente: Cargo descarga los crates desde GitHub (`git + rev` en `backend/Cargo.toml`) y los pesos del modelo se descargan con `backend/scripts/modelo.sh`.
 
 `npm run dev` levanta Vite y el backend Rust (`cargo run --release`) juntos. Vite proxyea `/api` a `http://127.0.0.1:3000`.
 
-Comandos útiles:
+## Comandos útiles
 
 ```bash
-# Actualizar modelo a la última release
+# Modelo
 ./backend/scripts/modelo.sh
-
-# Actualizar modelo a una release específica
 ./backend/scripts/modelo.sh v0.1.0
 
-# Solo frontend
+# Web
 cd web && npm run dev:web
-
-# Solo backend
-cd backend && cargo run --release
-
-# Build web
 cd web && npm run build
+cd web && npm test
+
+# Backend
+cd backend && cargo run --release
+cd backend && cargo check
+cd backend && cargo test
+cd backend && cargo fmt --check
+cd backend && cargo clippy --all-targets -- -D warnings
+
+# Tauri (requiere Tauri CLI configurado)
+cd src-tauri && cargo check
+# cargo tauri dev / cargo tauri build
 ```
 
 ## Configuración del backend
 
-Variables de entorno relevantes:
-
 | Variable | Default | Descripción |
 | --- | --- | --- |
-| `MODEL_DIR` | `./models/basic-pitch/icassp-2022` | Ruta al modelo `icassp-2022` de basic-pitch-rs |
+| `MODEL_DIR` | `./models/basic-pitch/icassp-2022` | Ruta al modelo `icassp-2022` |
 | `TEMP_DIR` | `./tmp` | Directorio temporal para audio/MIDI/WAV |
 | `SOUNDFONT_PATH` | `backend/assets/TimGM6mb.sf2` | SoundFont para render MIDI |
 | `MAX_JOBS` | `50` | Máximo de jobs activos en memoria |
 | `MAX_AUDIO_SIZE_MB` | `100` | Tamaño máximo de audio |
 | `MAX_AUDIO_DURATION_SECS` | `720` | Duración máxima de audio (12 min) |
 | `FLUIDSYNTH_TIMEOUT_SECS` | `120` | Timeout de render |
-| `WEB_DIST_DIR` | `../web/dist` | Si existe `index.html` ahí, el backend sirve el frontend en el mismo puerto |
-| `BIND_ADDR` | `127.0.0.1:3000` | Dirección donde escucha el backend (`0.0.0.0:3000` para exponerlo en LAN) |
+| `WEB_DIST_DIR` | `../web/dist` | Si existe `index.html`, sirve el frontend |
+| `BIND_ADDR` | `127.0.0.1:3000` | Dirección de escucha backend standalone. En Tauri, por defecto se usa puerto dinámico (`127.0.0.1:0`) |
 | `CORS_ALLOWED_ORIGINS` | orígenes locales + Tauri | Lista separada por comas, o `*` |
+| `STORAGE_MODE` | vacío | `sqlite` habilita persistencia |
+| `SQLITE_PATH` | `./data/alesito.db` | Ruta de la base SQLite |
 
-El backend expone `GET /health` con `model_loaded` y `startup_error`. Si falta el
-modelo, el proceso **no muere**: queda en modo degradado y las rutas que necesitan
-el motor responden `503` con el motivo.
-
-## Dependencia clave: `basic-pitch-rs`
-
-El backend depende de crates del repo hermano [`alejandrem/basic-pitch-rs`](https://github.com/alejandrem/basic-pitch-rs):
-
-- `basic-pitch-transcription`
-- `basic-pitch-midi-io`
-
-### Estado actual (recomendado)
-
-En `backend/Cargo.toml` estas dependencias están configuradas como **dependencias git fijadas por `rev`** para que el build sea reproducible al clonar este repo.
-
-```toml
-basic-pitch-transcription = { git = "https://github.com/alejandrem/basic-pitch-rs", rev = "..." }
-basic-pitch-midi-io = { git = "https://github.com/alejandrem/basic-pitch-rs", rev = "..." }
-```
-
-### Modelo (runtime): se actualiza desde Releases
-
-Los pesos del modelo **no** necesitan el código fuente de `basic-pitch-rs`; se descargan desde los **GitHub Releases** del repo. Esto separa bien las dos cosas:
-
-- **Código Rust** (crates de inferencia): dependencia git en `backend/Cargo.toml`. Cargo lo compila desde fuente.
-- **Pesos del modelo** (`.safetensors`, config, checksums): artefactos de runtime descargados desde Releases.
-
-Descargar/actualizar modelo (un comando):
-
-```bash
-# Última release
-./backend/scripts/modelo.sh
-
-# Release específica
-./backend/scripts/modelo.sh v0.1.0
-```
-
-El script descarga los assets (`cqt_kernels.safetensors`, `model.safetensors`, `model_config.json`, `SHA256SUMS`, `source_metadata.json`), verifica `sha256sum` y los instala en `backend/models/basic-pitch/icassp-2022/`. Esa carpeta está ignorada por git.
-
-### Actualizar el código de la red neuronal (crates Rust)
-
-Cuando actualices los crates en `basic-pitch-rs`, en este repo solo hace falta actualizar la dependencia:
-
-```bash
-cd backend
-cargo update -p basic-pitch-transcription -p basic-pitch-midi-io
-cargo build --release
-```
-
-Si prefieres fijar una versión exacta, cambia el `rev` (o usa `tag = "vX.Y.Z"`) en `backend/Cargo.toml`. Para seguir la rama principal automáticamente (menos reproducible, pero más cómodo en desarrollo) puedes usar `branch = "master"`, pero yo recomiendo mantener `rev/tag` y actualizar con `cargo update` cuando quieras.
+El backend expone `GET /health` con `model_loaded` y `startup_error`. Si falta el modelo, el proceso **no muere**: queda en modo degradado y las rutas que necesitan el motor responden `503`.
 
 ## API backend (resumen)
 
@@ -173,18 +146,41 @@ Si prefieres fijar una versión exacta, cambia el `rev` (o usa `tag = "vX.Y.Z"`)
 - `POST /render-midi`
 - `GET /jobs/:id`
 - `GET /jobs/:id/notes`
+- `PUT /jobs/:id/notes`
 - `GET /jobs/:id/midi`
 - `GET /jobs/:id/audio`
+- `POST /jobs/:id/retranscribe`
+- `GET /ws/:id`
+
+Con SQLite habilitado:
+- `GET/POST /songs`
+- `GET /songs/:id`
+- `GET/POST /songs/:id/versions`
+
+## Persistencia
+
+- Los **jobs** de transcripción son efímeros en memoria.
+- Cuando SQLite está habilitado (Tauri lo activa por defecto), el flujo web guarda **canciones/versiones** con notas y MIDI blob. El WAV renderizado puede regenerarse desde MIDI + SoundFont.
+
+## Desktop (Tauri)
+
+Ver [`src-tauri/README.md`](src-tauri/README.md). Resumen:
+
+- El backend embebido se levanta en local con puerto dinámico para evitar conflictos.
+- El frontend obtiene la URL real por comando/variable inyectada (`backend_url`).
+- CSP explícita en `src-tauri/tauri.conf.json`.
+- Recursos empaquetados: SoundFont, `web/dist` y modelo.
+
+## Documentación por componente
+
+- [`backend/README.md`](backend/README.md) — API, estructura, env vars, comandos.
+- [`src-tauri/README.md`](src-tauri/README.md) — runtime desktop, comandos Tauri, build.
+- [`web/README.md`](web/README.md) — frontend.
+- [`doc/plan-web/`](doc/plan-web/) — plan de migración por fases.
 
 ## Legacy: prototipo desktop Python (congelado)
 
-La carpeta `basic-pitch-py/` contiene el prototipo original con PyQt6 + basic-pitch (Python) + FluidSynth. Está **congelada**: se mantiene como referencia histórica para comparar comportamiento, pero **no es la ruta principal de desarrollo** y no se planean nuevas funciones ahí.
-
-Si quieres explorarlo, revisa su código y documentación interna en `basic-pitch-py/alesito.md 🎹/` antes de ejecutarlo; el README anterior de raíz estaba centrado en esa versión y quedó desactualizado.
-
-## Plan de migración
-
-La hoja de ruta web está en [`doc/plan-web/`](doc/plan-web/), con fases desde auditoría hasta despliegue/Tauri.
+La carpeta `basic-pitch-py/` contiene el prototipo original con PyQt6 + basic-pitch (Python) + FluidSynth. Está **congelada**: se mantiene como referencia histórica, no es la ruta principal de desarrollo.
 
 ## Licencia
 
