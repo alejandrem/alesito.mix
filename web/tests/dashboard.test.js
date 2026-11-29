@@ -6,7 +6,13 @@ const appShell = readFileSync(new URL('../src/app/App.vue', import.meta.url), 'u
 const landingPage = readFileSync(new URL('../src/app/LandingPage.vue', import.meta.url), 'utf8')
 const dashboardPage = readFileSync(new URL('../src/app/DashboardPage.vue', import.meta.url), 'utf8')
 const dashboardSidebar = readFileSync(new URL('../src/app/dashboard/DashboardSidebar.vue', import.meta.url), 'utf8')
-const transcriptionFlow = readFileSync(new URL('../src/app/dashboard/useTranscriptionFlow.ts', import.meta.url), 'utf8')
+const transcriptionFlow = [
+  readFileSync(new URL('../src/app/dashboard/useTranscriptionFlow.ts', import.meta.url), 'utf8'),
+  readFileSync(new URL('../src/app/dashboard/transcription-flow/utils.ts', import.meta.url), 'utf8'),
+  readFileSync(new URL('../src/app/dashboard/transcription-flow/persistence.ts', import.meta.url), 'utf8'),
+  readFileSync(new URL('../src/app/dashboard/transcription-flow/midi-flow.ts', import.meta.url), 'utf8'),
+  readFileSync(new URL('../src/app/dashboard/transcription-flow/audio-flow.ts', import.meta.url), 'utf8'),
+].join('\n')
 const audioPlayback = readFileSync(new URL('../src/app/dashboard/useAudioPlayback.ts', import.meta.url), 'utf8')
 const api = readFileSync(new URL('../src/api/client.ts', import.meta.url), 'utf8')
 const pianoRoll = readFileSync(new URL('../src/PianoRoll.vue', import.meta.url), 'utf8')
@@ -46,8 +52,8 @@ test('dashboard connects file controls to the backend and piano roll', () => {
   assert.match(audioPlayback, /function togglePlayback\(\)/)
 
   assert.match(transcriptionFlow, /renderMidi\(file, controller\.signal\)/)
-  assert.match(transcriptionFlow, /getJobAudio\(id, controller\.signal\)/)
-  assert.match(transcriptionFlow, /submitAudio\(file, controller\.signal, currentTranscribeOptions\(\)\)/)
+  assert.match(transcriptionFlow, /getJobAudio\((id|store\.jobId), \w+\.signal\)/)
+  assert.match(transcriptionFlow, /submitAudio\(file, \w+\.signal, currentTranscribeOptions\(/)
   assert.match(transcriptionFlow, /MAX_AUDIO_DURATION_SECONDS = 12 \* 60/)
   assert.match(transcriptionFlow, /duration > MAX_AUDIO_DURATION_SECONDS/)
   assert.match(transcriptionFlow, /parseMidi\(await file\.arrayBuffer\(\)\)/)
