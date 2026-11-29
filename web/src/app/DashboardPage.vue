@@ -2,7 +2,7 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import PianoRoll from '../PianoRoll.vue'
 import DashboardSidebar from './dashboard/DashboardSidebar.vue'
-import NoteEditModal from './dashboard/NoteEditModal.vue'
+import NoteEditModal from './dashboard/note-edit-modal/NoteEditModal.vue'
 import PlaybackTopBar from './dashboard/PlaybackTopBar.vue'
 import ProcessingStatus from './dashboard/ProcessingStatus.vue'
 import { useAudioPlayback } from './dashboard/useAudioPlayback'

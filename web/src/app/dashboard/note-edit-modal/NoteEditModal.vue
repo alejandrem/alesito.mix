@@ -1,6 +1,9 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, watch } from 'vue'
-import type { PianoRollNote } from '../../midi.js'
+import { computed, type CSSProperties } from 'vue'
+import type { PianoRollNote } from '../../../midi.js'
+import { DYNAMICS, FIGURES, NOTE_NAMES } from './noteUtils'
+import { useModalDrag } from './useModalDrag'
+import { useNoteEditForm, type NoteEditSavePayload } from './useNoteEditForm'
 
 const props = defineProps<{
   open: boolean
@@ -11,170 +14,40 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   close: []
-  save: [payload: { index: number; note: PianoRollNote; applyToSisters: boolean; originalPitch: number }]
+  save: [payload: NoteEditSavePayload]
 }>()
 
-const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'] as const
-const DYNAMICS = ['ppp', 'pp', 'p', 'mp', 'mf', 'f', 'ff', 'fff'] as const
-const DYNAMIC_CENTERS: Record<string, number> = {
-  ppp: 8, pp: 25, p: 42, mp: 57, mf: 73, f: 89, ff: 105, fff: 120,
-}
-const FIGURES = ['Redonda', 'Blanca', 'Negra', 'Corchea', 'Semicorchea', 'Fusa'] as const
-const FIGURE_FACTORS: Record<string, number> = {
-  Redonda: 4, Blanca: 2, Negra: 1, Corchea: 0.5, Semicorchea: 0.25, Fusa: 0.125,
-}
+const { form, info, onSave } = useNoteEditForm(props, emit)
+const { modalPos, drag, beginDrag } = useModalDrag(() => props.open)
 
-function pitchToName(pitch: number) {
-  return NOTE_NAMES[((pitch % 12) + 12) % 12]
-}
-function pitchToOctave(pitch: number) {
-  return Math.floor(pitch / 12) - 1
-}
-function velocityToDynamic(velocity: number) {
-  if (velocity <= 16) return 'ppp'
-  if (velocity <= 33) return 'pp'
-  if (velocity <= 49) return 'p'
-  if (velocity <= 64) return 'mp'
-  if (velocity <= 80) return 'mf'
-  if (velocity <= 96) return 'f'
-  if (velocity <= 112) return 'ff'
-  return 'fff'
-}
-function durationToFigure(duration: number, bpm: number) {
-  const beat = 60 / Math.max(1, bpm || 120)
-  const ratio = duration / beat
-  let best: (typeof FIGURES)[number] = 'Negra'
-  let diff = Infinity
-  for (const fig of FIGURES) {
-    const d = Math.abs(ratio - FIGURE_FACTORS[fig])
-    if (d < diff) { diff = d; best = fig }
-  }
-  return best
-}
+const modalStyle = computed<CSSProperties>(() => ({
+  transform: `translate(${modalPos.x}px, ${modalPos.y}px)`,
+  cursor: drag.active ? 'grabbing' : undefined,
+  userSelect: drag.active ? 'none' : undefined,
+}))
 
-const form = reactive({
-  dynamic: 'mf' as string,
-  figure: 'Negra' as string,
-  noteName: 'C' as string,
-  octave: 4,
-  applyToSisters: false,
-})
-
-const originalPitch = computed(() => props.note?.pitch ?? 60)
-
-watch(
-  () => [props.open, props.note, props.index] as const,
-  () => {
-    if (!props.open || !props.note) return
-    form.dynamic = velocityToDynamic(props.note.velocity)
-    form.figure = durationToFigure(Math.max(0, props.note.end_time - props.note.start_time), props.bpm)
-    form.noteName = pitchToName(props.note.pitch)
-    form.octave = pitchToOctave(props.note.pitch)
-    form.applyToSisters = false
-  },
-  { immediate: true },
-)
-
-const info = computed(() => {
-  const n = props.note
-  if (!n) return null
-  const duration = Math.max(0, n.end_time - n.start_time)
-  return {
-    name: `${pitchToName(n.pitch)}${pitchToOctave(n.pitch)}`,
-    pitch: n.pitch,
-    octave: pitchToOctave(n.pitch),
-    start: n.start_time,
-    end: n.end_time,
-    duration,
-    dynamic: velocityToDynamic(n.velocity).toUpperCase(),
-    velocity: n.velocity,
-  }
-})
-
-function buildEditedNote(): PianoRollNote | null {
-  if (!props.note) return null
-  const noteIndex = Math.max(0, NOTE_NAMES.indexOf(form.noteName as any))
-  const pitch = Math.max(21, Math.min(108, (form.octave + 1) * 12 + noteIndex))
-  const velocity = DYNAMIC_CENTERS[form.dynamic] ?? props.note.velocity
-  const beat = 60 / Math.max(1, props.bpm || 120)
-  const duration = beat * (FIGURE_FACTORS[form.figure] ?? 1)
-  return {
-    ...props.note,
-    pitch,
-    velocity,
-    amplitude: velocity / 127,
-    start_time: props.note.start_time,
-    end_time: props.note.start_time + Math.max(0.01, duration),
-  }
-}
-
-const modalPos = reactive({ x: 0, y: 0 })
-const drag = reactive({ active: false, startX: 0, startY: 0, originX: 0, originY: 0 })
-
-function stopDrag() {
-  drag.active = false
-  window.removeEventListener('pointermove', onWindowPointerMove)
-  window.removeEventListener('pointerup', onWindowPointerUp)
-  window.removeEventListener('pointercancel', onWindowPointerUp)
-}
-
-watch(() => props.open, (open) => {
-  if (open) {
-    modalPos.x = 0
-    modalPos.y = 0
-  }
-  stopDrag()
-})
-
-function beginDrag(clientX: number, clientY: number) {
-  drag.active = true
-  drag.startX = clientX
-  drag.startY = clientY
-  drag.originX = modalPos.x
-  drag.originY = modalPos.y
-  window.addEventListener('pointermove', onWindowPointerMove)
-  window.addEventListener('pointerup', onWindowPointerUp)
-  window.addEventListener('pointercancel', onWindowPointerUp)
-}
-
-function onWindowPointerMove(e: PointerEvent) {
-  if (!drag.active) return
-  modalPos.x = drag.originX + (e.clientX - drag.startX)
-  modalPos.y = drag.originY + (e.clientY - drag.startY)
-}
-
-function onWindowPointerUp() {
-  if (drag.active) stopDrag()
+function isInteractiveTarget(target: HTMLElement | null) {
+  return !!target?.closest('select, option, button, input, textarea, a, label')
 }
 
 function onModalPointerDown(e: PointerEvent) {
   const target = e.target as HTMLElement | null
-  if (target?.closest('select, option, button, input, textarea, a, label')) return
-
-  if (e.button === 2) {
-    e.preventDefault()
-    e.stopPropagation()
-    beginDrag(e.clientX, e.clientY)
-    return
-  }
-
-  // fallback cómodo: arrastrar con click izquierdo desde el encabezado
+  if (isInteractiveTarget(target)) return
+  if (e.button === 2) return startRightDrag(e)
   if (e.button === 0 && target?.closest('.nem-header')) {
     e.preventDefault()
     beginDrag(e.clientX, e.clientY)
   }
 }
 
-function onModalContextMenu(e: MouseEvent) {
+function startRightDrag(e: PointerEvent) {
   e.preventDefault()
+  e.stopPropagation()
+  beginDrag(e.clientX, e.clientY)
 }
 
-onBeforeUnmount(stopDrag)
-
-function onSave() {
-  const note = buildEditedNote()
-  if (!note) return
-  emit('save', { index: props.index, note, applyToSisters: form.applyToSisters, originalPitch: originalPitch.value })
+function onModalContextMenu(e: MouseEvent) {
+  e.preventDefault()
 }
 
 function onBackdrop(e: MouseEvent) {
@@ -189,7 +62,7 @@ function onBackdrop(e: MouseEvent) {
       role="dialog"
       aria-modal="true"
       aria-label="Editar nota"
-      :style="{ transform: `translate(${modalPos.x}px, ${modalPos.y}px)`, cursor: drag.active ? 'grabbing' : undefined, userSelect: drag.active ? 'none' : undefined }"
+      :style="modalStyle"
       @pointerdown="onModalPointerDown"
       @contextmenu="onModalContextMenu"
     >
