@@ -26,11 +26,7 @@ function selectTheme(dark: boolean) {
     <header class="topbar">
       <a class="brand" href="#inicio" aria-label="alesito.mix, inicio">
         <span class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 32 32" fill="none">
-            <path d="M5 6h22v20H5z" fill="white" />
-            <path d="M5 6h22v20H5zM12.33 6v20M19.66 6v20" />
-            <path d="M9 6h5v11H9zM18 6h5v11h-5z" fill="currentColor" />
-          </svg>
+          <img src="/icons/icon-256.png" alt="" width="28" height="28" decoding="async" />
         </span>
         <span>alesito<span class="brand-dot">.</span>mix</span>
       </a>

@@ -112,7 +112,9 @@
 
 /* Sidebar mockup */
 .sidebar-mockup { gap: 14px; overflow-y: auto; font-family: 'DM Sans', sans-serif; }
-.sidebar-head { text-align: center; padding-bottom: 10px; border-bottom: 1px solid var(--color-border); }
+.sidebar-head { padding-bottom: 10px; border-bottom: 1px solid var(--color-border); }
+.sidebar-brand { display: flex; align-items: center; justify-content: center; gap: 10px; text-align: left; }
+.sidebar-brand-icon { width: 32px; height: 32px; border-radius: 8px; object-fit: cover; flex-shrink: 0; }
 .sidebar-title { font-size: 20px; font-weight: 700; letter-spacing: -0.5px; }
 .sidebar-subtitle { font-size: 11px; letter-spacing: 1px; color: var(--color-text-subtle); margin-top: 2px; }
 .sidebar-block { display: flex; flex-direction: column; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--color-border); }

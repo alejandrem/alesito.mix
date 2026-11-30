@@ -20,8 +20,13 @@ const emit = defineEmits<{
 <template>
   <aside class="dashboard-sidebar sidebar-mockup" aria-label="Herramientas de audio">
     <div class="sidebar-head">
-      <div class="sidebar-title">alesito.mix</div>
-      <div class="sidebar-subtitle">PIANO TRANSCRIBER</div>
+      <div class="sidebar-brand">
+        <img class="sidebar-brand-icon" src="/icons/icon-256.png" alt="" width="32" height="32" decoding="async" />
+        <div>
+          <div class="sidebar-title">alesito.mix</div>
+          <div class="sidebar-subtitle">PIANO TRANSCRIBER</div>
+        </div>
+      </div>
     </div>
 
     <div class="sidebar-block">
@@ -30,7 +35,7 @@ const emit = defineEmits<{
         <UploadPanel :disabled="store.processing" @select="emit('select', $event)" />
         <DownloadButton
           :disabled="!store.selectedFile || !store.fileKind || store.processing || (store.fileKind === 'audio' && !store.jobId)"
-          :title="store.selectedFile ? 'Descargar MIDI' : 'Primero carga un archivo'"
+          :title="store.selectedFile ? 'Descargar archivo' : 'Primero carga un archivo'"
           @click="emit('download')"
         />
       </div>
