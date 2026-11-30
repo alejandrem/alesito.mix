@@ -45,7 +45,7 @@ test('welcome theme switch leads to the full 88-key piano dashboard', async ({ p
 
   await expect(page.getByRole('complementary', { name: 'Herramientas de audio' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Cargar archivo' })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Descargar MIDI' })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Descargar', exact: true })).toBeDisabled()
   await expect(page.locator('.piano-white-key')).toHaveCount(52)
   await expect(page.locator('.piano-black-key')).toHaveCount(36)
   await expect(page.getByRole('img', { name: 'Teclado de piano de 88 teclas' })).toBeVisible()
@@ -68,12 +68,14 @@ test('selecting a MIDI automatically renders notes and enables MIDI download', a
 
   await expect(page.locator('.file-status')).toHaveText('MIDI listo · 1 notas')
   await expect(page.locator('.piano-roll-canvas')).toHaveAttribute('aria-label', /Piano roll con 1 notas/)
-  await expect(page.getByRole('button', { name: 'Descargar MIDI' })).toBeEnabled()
+  await expect(page.getByRole('button', { name: 'Descargar', exact: true })).toBeEnabled()
   expect(renderRequest?.method()).toBe('POST')
   expect(renderRequest?.headers()['content-type']).toBe('audio/midi')
 
+  await page.getByRole('button', { name: 'Descargar', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: 'Descargar archivo' })).toBeVisible()
   const downloadPromise = page.waitForEvent('download')
-  await page.getByRole('button', { name: 'Descargar MIDI' }).click()
+  await page.getByRole('dialog', { name: 'Descargar archivo' }).getByRole('button', { name: 'Descargar', exact: true }).click()
   const download = await downloadPromise
   expect(download.suggestedFilename()).toBe('one-note.mid')
 })

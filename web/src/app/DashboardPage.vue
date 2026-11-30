@@ -3,6 +3,7 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 import PianoRoll from '../PianoRoll.vue'
 import DashboardSidebar from './dashboard/DashboardSidebar.vue'
 import NoteEditModal from './dashboard/note-edit-modal/NoteEditModal.vue'
+import DownloadModal, { type DownloadFormat } from './dashboard/DownloadModal.vue'
 import PlaybackTopBar from './dashboard/PlaybackTopBar.vue'
 import ProcessingStatus from './dashboard/ProcessingStatus.vue'
 import { useAudioPlayback } from './dashboard/useAudioPlayback'
@@ -22,13 +23,46 @@ const {
   stopPlaybackReset,
 } = useAudioPlayback()
 
-const { jobProgress, handleFileSelection, applySettings, downloadMidi, persistNotes } = useTranscriptionFlow({
+const { jobProgress, handleFileSelection, applySettings, downloadFileAs, persistNotes } = useTranscriptionFlow({
   onBeforeNewFile: () => {
     stopPlaybackReset()
     undoStack.length = 0
     pendingUndoSnapshot = null
   },
 })
+
+const downloadOpen = ref(false)
+const downloadBusy = ref(false)
+const downloadName = ref('alesito-mix')
+const downloadNotice = ref(false)
+let downloadNoticeTimer: number | undefined
+
+function showDownloadNotice() {
+  downloadNotice.value = true
+  if (downloadNoticeTimer) window.clearTimeout(downloadNoticeTimer)
+  downloadNoticeTimer = window.setTimeout(() => {
+    downloadNotice.value = false
+  }, 2000)
+}
+
+function openDownloadModal() {
+  if (!store.selectedFile) return
+  downloadName.value = store.selectedFile.name
+  downloadOpen.value = true
+}
+
+async function onDownloadConfirm(payload: { format: DownloadFormat; filename: string }) {
+  downloadBusy.value = true
+  try {
+    const ok = await downloadFileAs(payload.format, payload.filename)
+    if (ok) {
+      downloadOpen.value = false
+      showDownloadNotice()
+    }
+  } finally {
+    downloadBusy.value = false
+  }
+}
 
 const editOpen = ref(false)
 const editIndex = ref(-1)
@@ -90,7 +124,10 @@ function onKeyDown(e: KeyboardEvent) {
 }
 
 onMounted(() => window.addEventListener('keydown', onKeyDown))
-onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown))
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeyDown)
+  if (downloadNoticeTimer) window.clearTimeout(downloadNoticeTimer)
+})
 
 function pausePlayback() {
   audioPlayer.value?.pause()
@@ -184,7 +221,7 @@ async function onNoteSave(payload: { index: number; note: PianoRollNote; applyTo
     <DashboardSidebar
       :playback-active="playbackActive"
       @select="handleFileSelection"
-      @download="downloadMidi"
+      @download="openDownloadModal"
       @toggle-playback="togglePlayback"
       @stop-playback-reset="stopPlaybackReset"
       @apply-settings="applySettings"
@@ -242,5 +279,46 @@ async function onNoteSave(payload: { index: number; note: PianoRollNote; applyTo
       @close="closeEdit"
       @save="onNoteSave"
     />
+
+    <DownloadModal
+      :open="downloadOpen"
+      :default-name="downloadName"
+      :busy="downloadBusy"
+      @close="downloadOpen = false"
+      @confirm="onDownloadConfirm"
+    />
+
+    <Transition name="download-notice">
+      <div v-if="downloadNotice" class="download-notice" role="status" aria-live="polite">
+        Descarga completada
+      </div>
+    </Transition>
   </main>
 </template>
+
+<style scoped>
+.download-notice {
+  position: fixed;
+  left: 50%;
+  bottom: 28px;
+  transform: translateX(-50%);
+  padding: 12px 18px;
+  border: 1px solid var(--color-border, #d9d9d9);
+  background: var(--bg, #fff);
+  color: var(--fg, #111);
+  font-size: 14px;
+  font-weight: 600;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.12);
+  z-index: 120;
+  pointer-events: none;
+}
+.download-notice-enter-active,
+.download-notice-leave-active {
+  transition: opacity 900ms ease, transform 900ms ease;
+}
+.download-notice-enter-from,
+.download-notice-leave-to {
+  opacity: 0;
+  transform: translateX(-50%) translateY(8px);
+}
+</style>

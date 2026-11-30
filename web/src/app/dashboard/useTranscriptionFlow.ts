@@ -1,5 +1,6 @@
 import { onBeforeUnmount } from 'vue'
-import { getMidiFile } from '../../api/client'
+import { getJobAudio, getMidiFile, renderMidi } from '../../api/client'
+import { saveBlob, wavBlobToMp3Blob, type DownloadFormat } from './downloadFile'
 import { useJobProgress } from '../../composables/useJobProgress'
 import type { PianoRollNote } from '../../midi.js'
 import { useTranscriptionStore } from '../../stores/transcription'
@@ -73,30 +74,39 @@ export function useTranscriptionFlow(options: { onBeforeNewFile: () => void }) {
     await audioFlow.handleAudioFile(file, selectionId)
   }
 
-  async function downloadMidi() {
-    if (!store.selectedFile) return
+  async function downloadFileAs(format: DownloadFormat, filename: string): Promise<boolean> {
+    if (!store.selectedFile) return false
+    const controller = new AbortController()
     try {
-      const file = await resolveDownloadFile()
-      if (!file) return
-      triggerDownload(file, store.selectedFile.name.replace(/\.[^.]+$/, '') + '.mid')
+      const blob = await resolveDownloadBlob(format, controller.signal)
+      if (!blob) throw new Error('No hay archivo disponible para descargar.')
+      await saveBlob(blob, filename, format)
+      return true
     } catch (error) {
-      store.errorMessage = error instanceof Error ? error.message : 'No se pudo descargar el MIDI.'
+      if (controller.signal.aborted) return false
+      store.errorMessage = error instanceof Error ? error.message : 'No se pudo descargar el archivo.'
+      return false
     }
   }
 
-  async function resolveDownloadFile(): Promise<File | Blob | null> {
+  async function resolveDownloadBlob(format: DownloadFormat, signal: AbortSignal): Promise<Blob | null> {
+    if (format === 'midi') return resolveMidiBlob()
+    const wav = await resolveWavBlob(signal)
+    if (!wav) return null
+    if (format === 'wav') return wav
+    return wavBlobToMp3Blob(wav)
+  }
+
+  async function resolveMidiBlob(): Promise<Blob | null> {
     if (store.fileKind === 'midi') return store.selectedFile
     if (store.jobId) return getMidiFile(store.jobId)
     return null
   }
 
-  function triggerDownload(file: Blob, filename: string) {
-    const url = URL.createObjectURL(file)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = filename
-    link.click()
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  async function resolveWavBlob(signal: AbortSignal): Promise<Blob | null> {
+    if (store.jobId) return getJobAudio(store.jobId, signal)
+    if (store.fileKind === 'midi' && store.selectedFile) return renderMidi(store.selectedFile, signal)
+    return null
   }
 
   onBeforeUnmount(clearActiveRequest)
@@ -105,7 +115,7 @@ export function useTranscriptionFlow(options: { onBeforeNewFile: () => void }) {
     jobProgress,
     handleFileSelection,
     applySettings: audioFlow.applySettings,
-    downloadMidi,
+    downloadFileAs,
     persistNotes: (notes: PianoRollNote[], opts?: { preserveTime?: number }) =>
       audioFlow.persistNotes(notes, opts),
     cancelActiveRequest: clearActiveRequest,
