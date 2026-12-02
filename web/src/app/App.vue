@@ -3,7 +3,10 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import LandingPage from './LandingPage.vue'
 import DashboardPage from './DashboardPage.vue'
 import StartupNotice from './StartupNotice.vue'
+import NotificationTray from './NotificationTray.vue'
+import FluidsynthModal, { type FluidsynthStatus } from './FluidsynthModal.vue'
 import { getHealth } from '../api/client'
+import { useNotificationsStore } from '../stores/notifications'
 
 type BackendState = 'checking' | 'ready' | 'degraded' | 'offline'
 
@@ -17,14 +20,33 @@ const retrying = ref(false)
 const showCheckingNotice = ref(false)
 const MAX_ATTEMPTS = 20
 
+const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
+const notifications = useNotificationsStore()
+const fluidsynthStatus = ref<FluidsynthStatus | null>(null)
+const fluidsynthModalOpen = ref(false)
+const fluidsynthBusy = ref(false)
+const fluidsynthActionError = ref('')
+const fluidsynthChecked = ref(false)
+
 type TauriInternals = {
   invoke: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>
 }
 
-function tauriInvoke<T>(cmd: string): Promise<T | null> {
+async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T | null> {
   const internals = (window as unknown as { __TAURI_INTERNALS__?: TauriInternals }).__TAURI_INTERNALS__
-  if (!internals?.invoke) return Promise.resolve(null)
-  return internals.invoke<T>(cmd).catch(() => null)
+  if (!internals?.invoke) return null
+  try {
+    return await internals.invoke<T>(cmd, args)
+  } catch (e) {
+    console.error('tauri invoke error', cmd, e)
+    return null
+  }
+}
+
+async function tauriInvokeStrict<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  const internals = (window as unknown as { __TAURI_INTERNALS__?: TauriInternals }).__TAURI_INTERNALS__
+  if (!internals?.invoke) throw new Error('Tauri no disponible')
+  return await internals.invoke<T>(cmd, args)
 }
 
 let healthTimer: number | undefined
@@ -125,6 +147,105 @@ function onBackendError(event: Event) {
   backendMessage.value = detail
 }
 
+async function checkFluidsynth(showModalWhenMissing = true) {
+  if (!isTauri) return
+  fluidsynthActionError.value = ''
+  const status = await tauriInvoke<FluidsynthStatus>('fluidsynth_status')
+  fluidsynthChecked.value = true
+  if (!status) {
+    fluidsynthActionError.value = 'No se pudo consultar el estado de FluidSynth.'
+    if (showModalWhenMissing) fluidsynthModalOpen.value = true
+    return
+  }
+  fluidsynthStatus.value = status
+  if (!status.installed && showModalWhenMissing) {
+    fluidsynthModalOpen.value = true
+  }
+  if (status.installed) {
+    notifications.push({
+      tone: 'success',
+      title: 'FluidSynth detectado',
+      message: status.path ? `Se usará: ${status.path}` : status.message,
+    })
+  }
+}
+
+async function downloadFluidsynth() {
+  if (!isTauri) return
+  fluidsynthBusy.value = true
+  fluidsynthActionError.value = ''
+  try {
+    const status = await tauriInvokeStrict<FluidsynthStatus>('fluidsynth_download')
+    fluidsynthStatus.value = status
+    if (status.installed) {
+      fluidsynthModalOpen.value = false
+      notifications.push({ tone: 'success', title: 'FluidSynth listo', message: status.path ? `Instalado en: ${status.path}` : status.message })
+    }
+  } catch (e) {
+    fluidsynthActionError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    fluidsynthBusy.value = false
+  }
+}
+
+async function openFluidsynthDownloadPage() {
+  if (!isTauri) return
+  await tauriInvoke('fluidsynth_open_download_page')
+}
+
+async function pickFluidsynthPath() {
+  if (!isTauri) return
+  fluidsynthBusy.value = true
+  fluidsynthActionError.value = ''
+  try {
+    const status = await tauriInvokeStrict<FluidsynthStatus | null>('fluidsynth_pick_path')
+    if (status) {
+      fluidsynthStatus.value = status
+      if (status.installed) {
+        fluidsynthModalOpen.value = false
+        notifications.push({ tone: 'success', title: 'FluidSynth configurado', message: status.path ? `Se usará: ${status.path}` : status.message })
+      }
+    }
+  } catch (e) {
+    fluidsynthActionError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    fluidsynthBusy.value = false
+  }
+}
+
+async function setFluidsynthPath(path: string) {
+  if (!isTauri) return
+  fluidsynthBusy.value = true
+  fluidsynthActionError.value = ''
+  try {
+    const status = await tauriInvokeStrict<FluidsynthStatus>('fluidsynth_set_path', { path })
+    fluidsynthStatus.value = status
+    if (status.installed) {
+      fluidsynthModalOpen.value = false
+      notifications.push({ tone: 'success', title: 'FluidSynth configurado', message: status.path ? `Se usará: ${status.path}` : status.message })
+    }
+  } catch (e) {
+    fluidsynthActionError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    fluidsynthBusy.value = false
+  }
+}
+
+function closeFluidsynthModal() {
+  fluidsynthModalOpen.value = false
+}
+
+async function continueToDashboard() {
+  if (isTauri) {
+    if (!fluidsynthChecked.value) await checkFluidsynth(false)
+    if (!fluidsynthStatus.value?.installed) {
+      fluidsynthModalOpen.value = true
+      return
+    }
+  }
+  showDashboard.value = true
+}
+
 function selectTheme(dark: boolean) {
   isDark.value = dark
   document.documentElement.dataset.theme = dark ? 'dark' : 'light'
@@ -145,6 +266,7 @@ onMounted(() => {
   checkingTimer = window.setTimeout(() => {
     if (backendState.value === 'checking') showCheckingNotice.value = true
   }, 1800)
+  if (isTauri) void checkFluidsynth(false)
   void checkHealth()
 })
 
@@ -156,6 +278,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="page-shell" :class="showDashboard ? 'dashboard-shell' : 'landing-shell'">
+    <NotificationTray />
     <StartupNotice
       v-if="notice"
       :tone="notice.tone"
@@ -164,11 +287,23 @@ onBeforeUnmount(() => {
       :retrying="retrying"
       @retry="checkHealth(true)"
     />
+    <FluidsynthModal
+      :open="fluidsynthModalOpen"
+      :status="fluidsynthStatus"
+      :busy="fluidsynthBusy"
+      :action-error="fluidsynthActionError"
+      @close="closeFluidsynthModal"
+      @download="downloadFluidsynth"
+      @open-page="openFluidsynthDownloadPage"
+      @pick-path="pickFluidsynthPath"
+      @set-path="setFluidsynthPath"
+      @recheck="checkFluidsynth(true)"
+    />
     <LandingPage
       v-if="!showDashboard"
       :is-dark="isDark"
       @update:is-dark="selectTheme"
-      @continue="showDashboard = true"
+      @continue="continueToDashboard"
     />
     <DashboardPage v-else />
   </div>
