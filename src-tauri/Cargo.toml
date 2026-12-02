@@ -19,6 +19,10 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 alesito-backend = { path = "../backend", features = ["sqlite"] }
 axum = { version = "0.7", features = ["multipart", "ws"] }
+rfd = "0.15"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+open = "5"
 
 [features]
 default = ["custom-protocol"]

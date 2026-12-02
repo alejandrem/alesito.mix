@@ -72,6 +72,9 @@ fn bundled_fluidsynth(resource_dir: &Path) -> PathBuf {
 }
 
 fn set_if_exists(key: &str, path: PathBuf) {
+    if std::env::var_os(key).is_some() {
+        return;
+    }
     if path.exists() {
         std::env::set_var(key, path);
     }

@@ -17,10 +17,16 @@ pub fn run() {
             backend::startup_error,
             backend::backend_url,
             backend::retry_backend,
-            backend::backend_ok
+            backend::backend_ok,
+            desktop_runtime::fluidsynth::fluidsynth_status,
+            desktop_runtime::fluidsynth::fluidsynth_set_path,
+            desktop_runtime::fluidsynth::fluidsynth_pick_path,
+            desktop_runtime::fluidsynth::fluidsynth_open_download_page,
+            desktop_runtime::fluidsynth::fluidsynth_download
         ])
         .setup(move |app| {
             desktop_runtime::logging::init_logging(app);
+            desktop_runtime::fluidsynth::apply_configured_path(&app.handle());
             desktop_runtime::paths::configure_runtime_paths(app);
             backend::spawn_backend(app.handle().clone(), runtime.clone());
             Ok(())
