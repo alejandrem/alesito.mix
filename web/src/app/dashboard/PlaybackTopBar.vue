@@ -6,10 +6,13 @@ const props = defineProps<{
   notes: PianoRollNote[]
   currentTime: number
   duration: number
+  playbackActive: boolean
+  canPlay: boolean
 }>()
 
 const emit = defineEmits<{
   seek: [time: number]
+  togglePlayback: []
 }>()
 
 const canvas = ref<HTMLCanvasElement | null>(null)
@@ -115,6 +118,17 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="playback-topbar" aria-label="Barra de reproducción">
+    <button
+      class="playback-toggle"
+      type="button"
+      :disabled="!canPlay"
+      :aria-label="playbackActive ? 'Pausar reproducción' : 'Reproducir'"
+      :title="playbackActive ? 'Pausar' : 'Reproducir'"
+      @click="emit('togglePlayback')"
+    >
+      <svg v-if="playbackActive" viewBox="0 0 20 20" aria-hidden="true"><path d="M6 4.5h3v11H6zm5 0h3v11h-3z" /></svg>
+      <svg v-else viewBox="0 0 20 20" aria-hidden="true"><path d="M6 4.2v11.6L15 10z" /></svg>
+    </button>
     <div class="playback-time">{{ fmt(currentTime) }}</div>
     <div ref="wrap" class="playback-wave" @click="onSeek" role="slider" aria-label="Progreso de reproducción" :aria-valuemin="0" :aria-valuemax="Math.round(total)" :aria-valuenow="Math.round(currentTime)">
       <canvas ref="canvas" class="playback-canvas"></canvas>
@@ -131,7 +145,7 @@ onBeforeUnmount(() => {
   transform: translateX(-50%);
   z-index: 30;
   display: grid;
-  grid-template-columns: auto minmax(180px, min(52vw, 560px)) auto;
+  grid-template-columns: 30px auto minmax(180px, min(52vw, 560px)) auto;
   align-items: center;
   gap: 12px;
   padding: 8px 14px;
@@ -147,9 +161,25 @@ onBeforeUnmount(() => {
   min-width: 38px;
 }
 .playback-time-total { text-align: right; color: var(--color-text-muted); }
+.playback-toggle {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  color: var(--color-accent-contrast);
+  background: var(--color-bg-inverse);
+  cursor: pointer;
+}
+.playback-toggle:hover:not(:disabled) { background: var(--color-bg-inverse-hover); }
+.playback-toggle:disabled { opacity: .42; cursor: not-allowed; }
+.playback-toggle svg { width: 15px; height: 15px; fill: currentColor; }
+.playback-toggle:focus-visible { outline: 2px solid var(--color-border-inverse); outline-offset: 3px; }
 .playback-wave { cursor: pointer; height: 36px; min-width: 0; }
 .playback-canvas { display: block; width: 100%; height: 36px; }
 @media (max-width: 700px) {
-  .playback-topbar { width: calc(100% - 20px); grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; padding: 8px 10px; }
+  .playback-topbar { width: calc(100% - 20px); grid-template-columns: 30px auto minmax(0, 1fr) auto; gap: 8px; padding: 8px 10px; }
 }
 </style>

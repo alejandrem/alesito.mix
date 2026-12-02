@@ -248,7 +248,10 @@ async function onNoteSave(payload: { index: number; note: PianoRollNote; applyTo
         :notes="store.notes"
         :current-time="store.currentTime"
         :duration="store.durationSeconds"
+        :playback-active="playbackActive"
+        :can-play="Boolean(store.audioSource)"
         @seek="onSeek"
+        @toggle-playback="togglePlayback"
       />
       <ProcessingStatus
         :processing="store.processing"
