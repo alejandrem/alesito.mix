@@ -1,5 +1,6 @@
 import axios from 'axios'
 import type { PianoRollNote } from '../midi.js'
+import { useNotificationsStore } from '../stores/notifications'
 
 export interface TranscriptionJob {
   id: string
@@ -98,12 +99,24 @@ export async function getHealth(signal?: AbortSignal): Promise<HealthStatus> {
   return data
 }
 
-function errorMessage(err: unknown, fallback: string): string {
-  if (axios.isAxiosError(err)) {
-    const data = err.response?.data as { error?: string; message?: string } | undefined
-    return data?.error || data?.message || `${fallback} (${err.response?.status ?? 'red'})`
+function pushNotification(title: string, message: string, tone: 'error' | 'warning' | 'info' | 'success' = 'error', extra?: { detail?: string; errorId?: string }) {
+  try {
+    useNotificationsStore().push({ tone, title, message, detail: extra?.detail, errorId: extra?.errorId })
+  } catch {
+    // Pinia puede no estar activa en tests aislados.
   }
-  return err instanceof Error ? err.message : fallback
+}
+
+function errorMessage(err: unknown, fallback: string, title = fallback): string {
+  if (axios.isAxiosError(err)) {
+    const data = err.response?.data as { error?: string; message?: string; detail?: string; error_id?: string } | undefined
+    const message = data?.error || data?.message || `${fallback} (${err.response?.status ?? 'red'})`
+    pushNotification(title, message, 'error', { detail: data?.detail, errorId: data?.error_id })
+    return message
+  }
+  const message = err instanceof Error ? err.message : fallback
+  pushNotification(title, message, 'error')
+  return message
 }
 
 export interface TranscribeOptions {
