@@ -35,7 +35,9 @@ fn ensure_temp_dir(temp_dir: &std::path::Path, startup_errors: &mut Vec<String>)
             "No se pudo crear el directorio temporal '{}': {error}",
             temp_dir.display()
         ));
+        return;
     }
+    crate::server::cleanup::sweep_temp_dir(temp_dir, 3600);
 }
 
 fn load_transcriber(model_dir: &str, startup_errors: &mut Vec<String>) -> Option<Transcriber> {

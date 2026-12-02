@@ -131,15 +131,23 @@ async fn reset_job(
     options: TranscriptionOptions,
     progress_tx: tokio::sync::broadcast::Sender<ProgressEvent>,
 ) {
-    let mut jobs = state.jobs.write().await;
-    if let Some(job) = jobs.get_mut(&job_id) {
-        job.status = JobStatus::Queued;
-        job.result = None;
-        job.edited_notes = None;
-        job.edited_midi = None;
-        job.midi_tempo = options.midi_tempo;
-        job.error = None;
-        job.rendered_audio = None;
-        job.progress_tx = progress_tx;
+    let old_rendered = {
+        let mut jobs = state.jobs.write().await;
+        if let Some(job) = jobs.get_mut(&job_id) {
+            let old_rendered = job.rendered_audio.take();
+            job.status = JobStatus::Queued;
+            job.result = None;
+            job.edited_notes = None;
+            job.edited_midi = None;
+            job.midi_tempo = options.midi_tempo;
+            job.error = None;
+            job.progress_tx = progress_tx;
+            old_rendered
+        } else {
+            None
+        }
+    };
+    if let Some(path) = old_rendered {
+        let _ = tokio::fs::remove_file(path).await;
     }
 }
