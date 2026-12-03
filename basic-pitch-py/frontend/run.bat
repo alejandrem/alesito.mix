@@ -36,7 +36,7 @@ if exist "%ProgramFiles%\Python310\python.exe" (
     goto :create_venv
 )
 
-where python >nul 2>&1
+python --version >nul 2>&1
 if not errorlevel 1 (
     set "PYTHON_CMD=python"
     goto :create_venv
