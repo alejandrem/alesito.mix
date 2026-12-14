@@ -55,7 +55,7 @@ export function createPersistence(store: PersistStore) {
     if (version) versionCount += 1
   }
 
-  async function resolveMidiBlob(): Promise<number[] | null> {
+  async function resolveMidiBlob(): Promise<string | null> {
     if (store.jobId) return midiFromJob(store.jobId)
     if (store.fileKind === 'midi' && store.selectedFile) return midiFromFile(store.selectedFile)
     return null
@@ -72,19 +72,29 @@ export function createPersistence(store: PersistStore) {
   return { ensureSong, saveVersion, resetVersionCount, nextVersionLabel }
 }
 
-async function midiFromJob(jobId: string): Promise<number[] | null> {
+async function midiFromJob(jobId: string): Promise<string | null> {
   try {
     const midi = await getMidiFile(jobId)
-    return Array.from(new Uint8Array(await midi.arrayBuffer()))
+    return toBase64(new Uint8Array(await midi.arrayBuffer()))
   } catch {
     return null
   }
 }
 
-async function midiFromFile(file: File): Promise<number[] | null> {
+async function midiFromFile(file: File): Promise<string | null> {
   try {
-    return Array.from(new Uint8Array(await file.arrayBuffer()))
+    return toBase64(new Uint8Array(await file.arrayBuffer()))
   } catch {
     return null
   }
+}
+
+/** MIDI en base64: el backend lo guarda como bytes, no como array de números. */
+function toBase64(bytes: Uint8Array): string {
+  let binary = ''
+  const chunk = 0x8000
+  for (let index = 0; index < bytes.length; index += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + chunk))
+  }
+  return btoa(binary)
 }

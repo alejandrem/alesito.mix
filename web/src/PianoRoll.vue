@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { PianoRollNote } from './midi.js'
 import { BLACK_PITCH_CLASSES, NOTE_NAMES } from './app/piano-roll/pianoKeys'
 import { drawPianoRoll } from './app/piano-roll/renderer'
+import { buildNoteIndex } from './app/piano-roll/noteIndex'
 import { usePianoRollDrag } from './app/piano-roll/usePianoRollDrag'
 import type { PianoKey } from './app/piano-roll/types'
 
@@ -47,7 +48,12 @@ const orientation = computed(() => props.orientation ?? 'vertical')
 const secondsPerScreen = computed(() => 5 / Math.min(4, Math.max(0.25, props.zoom ?? 1)))
 const effectiveKeyWidth = computed(() => Math.max(24, viewportWidth.value ? viewportWidth.value / whitePianoKeys.length : 24))
 const contentWidth = computed(() => Math.max(whitePianoKeys.length * effectiveKeyWidth.value, viewportWidth.value || 320))
-const maxTime = computed(() => Math.max(props.duration, ...props.notes.map((n) => n.end_time), secondsPerScreen.value))
+const noteIndex = computed(() => buildNoteIndex(props.notes))
+const maxTime = computed(() => {
+  let max = Math.max(props.duration, secondsPerScreen.value)
+  for (const note of props.notes) if (note.end_time > max) max = note.end_time
+  return max
+})
 const viewStartTime = computed(() => {
   const maxStart = Math.max(0, maxTime.value - secondsPerScreen.value)
   return Math.min(maxStart, Math.max(0, props.currentTime))
@@ -55,8 +61,11 @@ const viewStartTime = computed(() => {
 
 const activePitches = computed(() => {
   const active = new Set<number>()
-  for (const note of props.notes) {
-    if (note.start_time <= props.currentTime && note.end_time > props.currentTime) active.add(note.pitch)
+  const time = props.currentTime
+  // Solo las notas que solapan el instante actual, no las miles enteras.
+  for (const index of noteIndex.value.query(time, time)) {
+    const note = props.notes[index]
+    if (note.start_time <= time && note.end_time > time) active.add(note.pitch)
   }
   return active
 })
@@ -86,6 +95,7 @@ function scheduleDraw() {
         sps: secondsPerScreen.value,
         start: viewStartTime.value,
         notes: props.notes,
+        noteIndex: noteIndex.value,
         currentTime: props.currentTime,
         selectedIndex: props.selectedIndex ?? null,
         whiteKeyW: effectiveKeyWidth.value,

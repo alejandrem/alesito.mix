@@ -214,7 +214,7 @@ export interface SongVersion {
   song_id: string
   label: string
   notes_json: string
-  midi_blob: number[] | null
+  midi_blob: string | null
   rendered_audio_path: string | null
   created_at: string
 }
@@ -229,7 +229,7 @@ export interface NewSong {
 export interface NewSongVersion {
   label: string
   notes_json: string
-  midi_blob?: number[] | null
+  midi_blob?: string | null
   rendered_audio_path?: string | null
 }
 

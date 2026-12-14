@@ -3,11 +3,14 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
   "scripts": {
     "dev": "node scripts/dev.js",
     "dev:web": "vite",
     "build": "vue-tsc --noEmit && vite build",
-    "test": "node --test tests/dashboard.test.js tests/midi.test.js",
+    "test": "node --test tests/dashboard.test.js tests/midi.test.js tests/note-index.test.ts tests/wav.test.ts",
     "test:e2e": "playwright test --config=playwright.config.ts",
     "test:all": "npm test && npm run test:e2e",
     "preview": "vite preview"

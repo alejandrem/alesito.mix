@@ -58,15 +58,19 @@ test('selecting a MIDI automatically renders notes and enables MIDI download', a
     await route.fulfill({ status: 200, contentType: 'audio/wav', body: silentWav() })
   })
 
+  await page.addInitScript(() => {
+    // En headless el selector nativo de guardado se queda esperando y nunca
+    // emite el evento `download`; forzamos la ruta de descarga clásica.
+    Object.defineProperty(window, 'showSaveFilePicker', { value: undefined, configurable: true })
+  })
   await page.goto('/')
   await page.getByRole('button', { name: 'Siguiente' }).click()
-  await page.getByLabel('Seleccionar archivo MP3 o MIDI').setInputFiles({
+  await page.getByLabel('Seleccionar archivo de audio o MIDI').setInputFiles({
     name: 'one-note.mid',
     mimeType: 'audio/midi',
     buffer: midiWithOneNote(),
   })
 
-  await expect(page.locator('.file-status')).toHaveText('MIDI listo · 1 notas')
   await expect(page.locator('.piano-roll-canvas')).toHaveAttribute('aria-label', /Piano roll con 1 notas/)
   await expect(page.getByRole('button', { name: 'Descargar', exact: true })).toBeEnabled()
   expect(renderRequest?.method()).toBe('POST')

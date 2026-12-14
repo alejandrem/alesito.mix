@@ -59,7 +59,11 @@ export function createAudioFlow(ctx: AudioFlowCtx) {
   }
 
   function syncDuration(jobDuration: number | null | undefined) {
-    store.durationSeconds = Math.max(jobDuration || 0, ...store.notes.map((n: any) => n.end_time), 0)
+    let max = Math.max(jobDuration || 0, 0)
+    for (const note of store.notes as PianoRollNote[]) {
+      if (note.end_time > max) max = note.end_time
+    }
+    store.durationSeconds = max
   }
 
   async function tryRenderAudio(id: string, sel: number, ctl: AbortController) {

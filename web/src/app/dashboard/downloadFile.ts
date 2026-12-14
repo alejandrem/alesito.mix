@@ -1,4 +1,4 @@
-import { Mp3Encoder } from 'lamejs'
+import type { Mp3WorkerResponse } from './mp3-worker'
 
 export type DownloadFormat = 'midi' | 'wav' | 'mp3'
 
@@ -51,47 +51,45 @@ function fallbackDownload(blob: Blob, filename: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
+/**
+ * Convierte el WAV a MP3. La codificación corre en un Web Worker para no
+ * congelar la UI; si el worker no está disponible, se hace en el hilo
+ * principal como último recurso.
+ */
 export async function wavBlobToMp3Blob(wav: Blob): Promise<Blob> {
-  const { buffer, close } = await decodeAudio(wav)
-  try {
-    return encodeMp3(buffer)
-  } finally {
-    await close()
+  if (typeof Worker !== 'undefined') {
+    try {
+      return await encodeInWorker(await wav.arrayBuffer())
+    } catch {
+      // Fallback: el buffer transferido puede estar detachado, se relee.
+    }
   }
+  return encodeMp3FromWav(await wav.arrayBuffer())
 }
 
-async function decodeAudio(blob: Blob): Promise<{ buffer: AudioBuffer; close: () => Promise<void> }> {
-  const Ctx = window.AudioContext || (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
-  if (!Ctx) throw new Error('AudioContext no disponible')
-  const ctx = new Ctx()
-  const data = await blob.arrayBuffer()
-  const buffer = await ctx.decodeAudioData(data.slice(0))
-  return { buffer, close: () => ctx.close().catch(() => undefined) }
+function encodeInWorker(buffer: ArrayBuffer): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL('./mp3-worker.ts', import.meta.url), { type: 'module' })
+    const finish = () => worker.terminate()
+    worker.onmessage = (event: MessageEvent<Mp3WorkerResponse>) => {
+      finish()
+      const data = event.data
+      if ('error' in data) reject(new Error(data.error))
+      else resolve(data.blob)
+    }
+    worker.onerror = (event) => {
+      finish()
+      reject(new Error(event.message || 'error en el worker de MP3'))
+    }
+    worker.postMessage(buffer, [buffer])
+  })
 }
 
-function encodeMp3(buffer: AudioBuffer): Blob {
-  const channels = Math.min(2, Math.max(1, buffer.numberOfChannels))
-  const encoder = new Mp3Encoder(channels, buffer.sampleRate, 128)
-  const left = floatToInt16(buffer.getChannelData(0))
-  const right = channels > 1 ? floatToInt16(buffer.getChannelData(1)) : left
-  const chunks: BlobPart[] = []
-  const block = 1152
-  for (let i = 0; i < left.length; i += block) {
-    const l = left.subarray(i, i + block)
-    const r = channels > 1 ? right.subarray(i, i + block) : undefined
-    const mp3 = encoder.encodeBuffer(l, r)
-    if (mp3.length > 0) chunks.push(new Uint8Array(mp3))
-  }
-  const end = encoder.flush()
-  if (end.length > 0) chunks.push(new Uint8Array(end))
-  return new Blob(chunks, { type: 'audio/mpeg' })
-}
-
-function floatToInt16(input: Float32Array): Int16Array {
-  const out = new Int16Array(input.length)
-  for (let i = 0; i < input.length; i++) {
-    const s = Math.max(-1, Math.min(1, input[i]))
-    out[i] = s < 0 ? s * 0x8000 : s * 0x7fff
-  }
-  return out
+function encodeMp3FromWav(buffer: ArrayBuffer): Promise<Blob> {
+  // Import dinámico: lamejs y el parser WAV solo se cargan si el worker no
+  // está disponible, en vez de duplicarse en el bundle principal.
+  return Promise.all([import('./mp3'), import('./wav')]).then(([{ encodeMp3 }, { parseWav }]) => {
+    const { sampleRate, channels } = parseWav(buffer)
+    return encodeMp3(sampleRate, channels)
+  })
 }

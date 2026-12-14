@@ -1,6 +1,7 @@
 import type { PianoRollNote } from '../../midi.js'
 import type { PianoKey, RenderColors } from './types'
 import { noteCenterX } from './geometry'
+import type { NoteIndex } from './noteIndex'
 
 export interface RenderState {
   ctx: CanvasRenderingContext2D
@@ -9,6 +10,8 @@ export interface RenderState {
   dark: boolean
   colors: RenderColors
   notes: PianoRollNote[]
+  /** Índices de notas que solapan la ventana visible, ya ordenados. */
+  visibleIndices: number[]
   currentTime: number
   selectedIndex: number | null
   sps: number
@@ -174,10 +177,10 @@ function strokeSelected(ctx: CanvasRenderingContext2D, dark: boolean, x: number,
 }
 
 function drawHorizontalNotes(state: RenderState) {
-  const { ctx, width, height, dark, notes, selectedIndex, sps, start, end } = state
+  const { ctx, width, height, dark, notes, visibleIndices, selectedIndex, sps, start, end } = state
   const pps = width / sps
   const keyH = height / 88
-  for (let i = 0; i < notes.length; i++) {
+  for (const i of visibleIndices) {
     const note = notes[i]
     if (note.end_time < start || note.start_time > end) continue
     const idx = note.pitch - 21
@@ -200,9 +203,10 @@ function drawHorizontalNotes(state: RenderState) {
 }
 
 function drawHorizontalImpacts(state: RenderState) {
-  const { ctx, height, notes, currentTime } = state
+  const { ctx, height, notes, visibleIndices, currentTime } = state
   const keyH = height / 88
-  for (const note of notes) {
+  for (const index of visibleIndices) {
+    const note = notes[index]
     if (!(note.start_time <= currentTime && note.end_time > currentTime)) continue
     const idx = note.pitch - 21
     if (idx < 0 || idx > 87) continue
@@ -271,8 +275,8 @@ function verticalNoteRect(note: PianoRollNote, key: PianoKey, state: RenderState
 }
 
 function drawVerticalNotes(state: RenderState) {
-  const { ctx, height, dark, notes, selectedIndex, start, end, noteByPitch } = state
-  for (let i = 0; i < notes.length; i++) {
+  const { ctx, height, dark, notes, visibleIndices, selectedIndex, start, end, noteByPitch } = state
+  for (const i of visibleIndices) {
     const note = notes[i]
     if (note.end_time < start || note.start_time > end) continue
     const key = noteByPitch.get(note.pitch)
@@ -297,9 +301,10 @@ function drawVerticalNotes(state: RenderState) {
 }
 
 function drawVerticalImpacts(state: RenderState) {
-  const { ctx, height, notes, currentTime, start, end, noteByPitch, whiteKeyW } = state
+  const { ctx, height, notes, visibleIndices, currentTime, start, end, noteByPitch, whiteKeyW } = state
   const playheadY = height - 1
-  for (const note of notes) {
+  for (const index of visibleIndices) {
+    const note = notes[index]
     if (!(note.start_time <= currentTime && note.end_time > currentTime)) continue
     if (note.end_time < start || note.start_time > end) continue
     const key = noteByPitch.get(note.pitch)
@@ -333,6 +338,7 @@ export interface DrawOptions {
   sps: number
   start: number
   notes: PianoRollNote[]
+  noteIndex?: NoteIndex
   currentTime: number
   selectedIndex: number | null
   whiteKeyW: number
@@ -341,10 +347,14 @@ export interface DrawOptions {
 
 function buildRenderState(opts: DrawOptions, ctx: CanvasRenderingContext2D, width: number, height: number): RenderState {
   const dark = document.documentElement.dataset.theme === 'dark'
+  const end = opts.start + opts.sps
+  const visibleIndices = opts.noteIndex
+    ? opts.noteIndex.query(opts.start, end)
+    : opts.notes.map((_, index) => index)
   return {
     ctx, width, height, dark, colors: getRenderColors(dark),
-    notes: opts.notes, currentTime: opts.currentTime, selectedIndex: opts.selectedIndex,
-    sps: opts.sps, start: opts.start, end: opts.start + opts.sps,
+    notes: opts.notes, visibleIndices, currentTime: opts.currentTime, selectedIndex: opts.selectedIndex,
+    sps: opts.sps, start: opts.start, end,
     whiteKeyW: opts.whiteKeyW, noteByPitch: opts.noteByPitch,
     viewportWidth: opts.viewport?.clientWidth ?? width,
   }

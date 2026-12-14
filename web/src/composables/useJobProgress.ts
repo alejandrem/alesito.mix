@@ -50,7 +50,7 @@ export function useJobProgress() {
         job = await getJob(jobId, signal)
         progress.value = { type: 'progress', stage: job.status, percent: job.status === 'done' ? 100 : job.status === 'running' ? 50 : 5 }
         if (job.status === 'failed') throw new Error(job.error || 'Falló la transcripción')
-        if (job.status !== 'done') await new Promise<void>((r, j) => { const t = setTimeout(r, 1500); signal.addEventListener('abort', () => { clearTimeout(t); j(new DOMException('Solicitud cancelada', 'AbortError')) }, { once: true }) })
+        if (job.status !== 'done') await wait(1500, signal)
       } while (job.status !== 'done')
       return { type: 'done', notes: job.notes_count ?? 0, duration: job.duration_seconds ?? 0 }
     }
@@ -58,4 +58,19 @@ export function useJobProgress() {
 
   onBeforeUnmount(close)
   return { progress, waitForDone, close }
+}
+
+/** Espera cancelable que retira su listener al terminar (sin acumularlos). */
+function wait(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(new DOMException('Solicitud cancelada', 'AbortError'))
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
 }

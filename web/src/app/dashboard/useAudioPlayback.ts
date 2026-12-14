@@ -83,6 +83,15 @@ export function useAudioPlayback() {
   function dispose() {
     stopAudioSync()
     audioPlayer.value?.pause()
+    mediaSourceNode?.disconnect()
+    mediaSourceNode = null
+    gainNode?.disconnect()
+    gainNode = null
+    if (audioCtx) {
+      void audioCtx.close().catch(() => {})
+      audioCtx = null
+    }
+    store.revokeAudioSource()
   }
 
   watch(
