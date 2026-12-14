@@ -13,13 +13,36 @@ pub(super) async fn parse_multipart_upload(
     mut multipart: Multipart,
 ) -> AppResult<(PathBuf, TranscriptionOptions)> {
     let mut options = TranscriptionOptions::default();
-    let mut audio_path = None;
-    while let Some(field) = next_field(&mut multipart).await? {
-        audio_path = handle_multipart_field(state, job_id, field, &mut options, audio_path).await?;
+    let mut audio_path: Option<PathBuf> = None;
+    loop {
+        match next_field(&mut multipart).await {
+            Ok(Some(field)) => {
+                match handle_multipart_field(state, job_id, field, &mut options, audio_path.take())
+                    .await
+                {
+                    Ok(path) => audio_path = path,
+                    Err(error) => {
+                        remove_uploaded(audio_path).await;
+                        return Err(error);
+                    }
+                }
+            }
+            Ok(None) => break,
+            Err(error) => {
+                remove_uploaded(audio_path).await;
+                return Err(error);
+            }
+        }
     }
     let audio_path =
         audio_path.ok_or_else(|| AppError::BadRequest("falta el campo 'audio'".into()))?;
     Ok((audio_path, options))
+}
+
+async fn remove_uploaded(path: Option<PathBuf>) {
+    if let Some(path) = path {
+        let _ = tokio::fs::remove_file(path).await;
+    }
 }
 
 async fn next_field(
@@ -42,7 +65,14 @@ async fn handle_multipart_field(
         return Ok(audio_path);
     };
     if name == "audio" {
-        return Ok(Some(save_audio_field(state, job_id, &mut field).await?));
+        let new_path = save_audio_field(state, job_id, &mut field).await?;
+        // Si el cliente manda varios campos `audio`, no dejamos el anterior.
+        if let Some(old) = audio_path {
+            if old != new_path {
+                let _ = tokio::fs::remove_file(old).await;
+            }
+        }
+        return Ok(Some(new_path));
     }
     let text = field
         .text()
@@ -60,15 +90,29 @@ async fn save_audio_field(
     let filename = field.file_name().unwrap_or("audio").to_string();
     let ext = audio_extension(&filename);
     let path = state.temp_dir.join(format!("{job_id}.{ext}"));
-    stream_field_to_file(field, &path, state.config.max_audio_size_bytes).await?;
+    if let Err(error) = stream_field_to_file(field, &path, state.config.max_audio_size_bytes).await
+    {
+        let _ = tokio::fs::remove_file(&path).await;
+        return Err(error);
+    }
     Ok(path)
 }
 
 fn audio_extension(filename: &str) -> &str {
-    std::path::Path::new(filename)
+    match std::path::Path::new(filename)
         .extension()
         .and_then(|e| e.to_str())
-        .unwrap_or("wav")
+    {
+        // Solo extensiones simples: se usan para nombrar el archivo temporal.
+        Some(ext)
+            if !ext.is_empty()
+                && ext.len() <= 8
+                && ext.chars().all(|c| c.is_ascii_alphanumeric()) =>
+        {
+            ext
+        }
+        _ => "audio",
+    }
 }
 
 fn apply_text_option(name: &str, value: &str, options: &mut TranscriptionOptions) -> AppResult<()> {
@@ -159,4 +203,18 @@ async fn write_chunk(
         let _ = std::fs::remove_file(path);
         AppError::Internal(e.to_string())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::audio_extension;
+
+    #[test]
+    fn solo_se_aceptan_extensiones_simples() {
+        assert_eq!(audio_extension("cancion.wav"), "wav");
+        assert_eq!(audio_extension("cancion.MP3"), "MP3");
+        assert_eq!(audio_extension("sin_extension"), "audio");
+        assert_eq!(audio_extension("raro.extensionlarguisima"), "audio");
+        assert_eq!(audio_extension("raro.we!rd"), "audio");
+    }
 }

@@ -100,7 +100,7 @@ npm run dev
 ```bash
 # Modelo
 ./backend/scripts/modelo.sh
-./backend/scripts/modelo.sh v0.1.0
+./backend/scripts/modelo.sh v0.2.0
 
 # Web
 cd web && npm run dev:web
@@ -127,6 +127,7 @@ cd src-tauri && cargo check
 | `TEMP_DIR` | `./tmp` | Directorio temporal para audio/MIDI/WAV |
 | `SOUNDFONT_PATH` | `backend/assets/TimGM6mb.sf2` | SoundFont para render MIDI |
 | `MAX_JOBS` | `50` | Máximo de jobs activos en memoria |
+| `MAX_CONCURRENT_TRANSCRIPTIONS` | núcleos/2 (1-4) | Inferencias de Basic Pitch simultáneas; limita CPU y pico de memoria |
 | `MAX_AUDIO_SIZE_MB` | `100` | Tamaño máximo de audio |
 | `MAX_AUDIO_DURATION_SECS` | `720` | Duración máxima de audio (12 min) |
 | `FLUIDSYNTH_TIMEOUT_SECS` | `120` | Timeout de render |

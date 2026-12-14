@@ -6,7 +6,7 @@ edition = "2021"
 [dependencies]
 axum = { version = "0.7", features = ["multipart", "ws"] }
 tokio = { version = "1", features = ["full"] }
-tower-http = { version = "0.5", features = ["cors", "fs", "trace"] }
+tower-http = { version = "0.5", features = ["cors"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tracing = "0.1"
@@ -15,10 +15,16 @@ uuid = { version = "1", features = ["v4", "serde"] }
 futures = "0.3"
 tokio-util = { version = "0.7", features = ["io"] }
 rusqlite = { version = "0.32", features = ["bundled"], optional = true }
+base64 = "0.22"
 # Dependencia externa: https://github.com/alejandrem/basic-pitch-rs
 # Fijar `rev` a un commit/tag estable para builds reproducibles.
-basic-pitch-transcription = { git = "https://github.com/alejandrem/basic-pitch-rs", rev = "938bce7ad06268b86d163b897908d56248ce0fe9" }
-basic-pitch-midi-io = { git = "https://github.com/alejandrem/basic-pitch-rs", rev = "938bce7ad06268b86d163b897908d56248ce0fe9" }
+basic-pitch-transcription = { git = "https://github.com/alejandrem/basic-pitch-rs", rev = "701262c4cca793b7cfc8d37b5c46f096050584fb" }
+basic-pitch-midi-io = { git = "https://github.com/alejandrem/basic-pitch-rs", rev = "701262c4cca793b7cfc8d37b5c46f096050584fb" }
+# Para probar el motor local (basic-pitch-rs clonado al lado) sin depender del
+# rev remoto, descomenta este patch:
+# [patch."https://github.com/alejandrem/basic-pitch-rs"]
+# basic-pitch-transcription = { path = "../../basic-pitch-rs/crates/transcription" }
+# basic-pitch-midi-io = { path = "../../basic-pitch-rs/crates/midi-io" }
 symphonia = { version = "0.5.5", features = ["wav", "flac", "ogg", "mp3", "aac", "pcm"] }
 
 [features]

@@ -49,6 +49,14 @@ async fn run_transcriber(
     let Some(transcriber) = state.transcriber.as_ref() else {
         return Err(state.model_error());
     };
+    // Un permiso por inferencia: evita que N subidas simultáneas saturen la
+    // CPU y multipliquen el pico de memoria (cada una crece con la duración).
+    let _permit = state
+        .transcription_slots
+        .clone()
+        .acquire_owned()
+        .await
+        .map_err(|_| "el motor de transcripción se está apagando".to_string())?;
     let mut transcriber = (**transcriber).clone();
     apply_options(&mut transcriber, options);
     let path = audio_path.to_path_buf();

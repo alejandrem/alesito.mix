@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::state::AppState;
 
@@ -9,7 +9,9 @@ pub fn spawn_cleanup_task(state: AppState) {
         loop {
             interval.tick().await;
             cleanup_expired_jobs(&state).await;
-            sweep_temp_dir(&cleanup_dir, 3600);
+            // El barrido recorre el disco: fuera del runtime async.
+            let dir = cleanup_dir.clone();
+            let _ = tokio::task::spawn_blocking(move || sweep_temp_dir(&dir, 3600)).await;
         }
     });
 }
@@ -57,13 +59,37 @@ fn is_temp_artifact(path: &Path) -> bool {
         || lower.ends_with(".aac")
 }
 
+async fn cleanup_expired_jobs(state: &AppState) {
+    let files = {
+        let mut jobs = state.jobs.write().await;
+        let now = std::time::Instant::now();
+        let expired: Vec<uuid::Uuid> = jobs
+            .iter()
+            .filter(|(_, j)| now.duration_since(j.created_at).as_secs() > 3600)
+            .map(|(id, _)| *id)
+            .collect();
+        let mut files = Vec::with_capacity(expired.len() * 2);
+        for id in expired {
+            if let Some(job) = jobs.remove(&id) {
+                files.extend(job.audio_path);
+                files.extend(job.rendered_audio);
+            }
+        }
+        files
+    };
+    // Borrar fuera del lock y sin bloquear el runtime.
+    for path in files {
+        let _ = tokio::fs::remove_file(path).await;
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::{is_temp_artifact, sweep_temp_dir};
     use std::path::PathBuf;
 
     fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("alesito-cleanup-{name}-{}", uuid::Uuid::new_v4()));
+        let dir =
+            std::env::temp_dir().join(format!("alesito-cleanup-{name}-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -104,34 +130,5 @@ mod tests {
 
         assert!(wav.exists(), "no debe borrar artefactos recientes");
         let _ = std::fs::remove_dir_all(dir);
-    }
-}
-
-async fn cleanup_expired_jobs(state: &AppState) {
-    let expired = expired_job_ids(state).await;
-    if expired.is_empty() {
-        return;
-    }
-    let mut jobs = state.jobs.write().await;
-    for id in expired {
-        if let Some(job) = jobs.remove(&id) {
-            remove_job_file(job.audio_path.as_ref());
-            remove_job_file(job.rendered_audio.as_ref());
-        }
-    }
-}
-
-async fn expired_job_ids(state: &AppState) -> Vec<uuid::Uuid> {
-    let now = std::time::Instant::now();
-    let jobs = state.jobs.read().await;
-    jobs.iter()
-        .filter(|(_, j)| now.duration_since(j.created_at).as_secs() > 3600)
-        .map(|(id, _)| *id)
-        .collect()
-}
-
-fn remove_job_file(path: Option<&PathBuf>) {
-    if let Some(path) = path {
-        let _ = std::fs::remove_file(path);
     }
 }

@@ -19,6 +19,8 @@ pub struct ServerConfig {
     pub max_audio_duration_secs: u64,
     /// Timeout para fluidsynth en segundos (default 120s).
     pub fluidsynth_timeout_secs: u64,
+    /// Máximo de transcripciones ejecutándose a la vez (default: núcleos/2, 1-4).
+    pub max_concurrent_transcriptions: usize,
 }
 
 impl Default for ServerConfig {
@@ -41,8 +43,23 @@ impl Default for ServerConfig {
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(120),
+            max_concurrent_transcriptions: max_concurrent_transcriptions_from_env(),
         }
     }
+}
+
+/// Límite por defecto: la mitad de los núcleos disponibles, acotado a 1-4.
+/// Cada transcripción ya usa varios hilos dentro de Candle, y cada una puede
+/// consumir cientos de MiB; más allá de 4 no compensa en una laptop.
+fn max_concurrent_transcriptions_from_env() -> usize {
+    let default = std::thread::available_parallelism()
+        .map(|n| (n.get() / 2).clamp(1, 4))
+        .unwrap_or(1);
+    std::env::var("MAX_CONCURRENT_TRANSCRIPTIONS")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .filter(|v| *v > 0)
+        .unwrap_or(default)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,7 +116,6 @@ impl ProgressEvent {
 pub struct Job {
     pub id: Uuid,
     pub status: JobStatus,
-    #[allow(dead_code)]
     pub audio_path: Option<PathBuf>,
     pub result: Option<TranscriptionResult>,
     pub edited_notes: Option<Vec<NoteEvent>>,
@@ -119,6 +135,9 @@ pub struct AppState {
     /// Errores de arranque (modelo, directorio temporal, ...) para mostrar en UI.
     pub startup_error: Option<String>,
     pub jobs: Arc<RwLock<HashMap<Uuid, Job>>>,
+    /// Limita cuántas inferencias de Basic Pitch corren a la vez. Cada una es
+    /// trabajo de CPU pesado y de memoria proporcional a la duración.
+    pub transcription_slots: Arc<Semaphore>,
     pub audio_render_slots: Arc<Semaphore>,
     pub temp_dir: PathBuf,
     pub soundfont: PathBuf,
@@ -129,14 +148,16 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(transcriber: Option<Transcriber>, temp_dir: PathBuf, soundfont: PathBuf) -> Self {
+        let config = ServerConfig::default();
         Self {
             transcriber: transcriber.map(Arc::new),
             startup_error: None,
             jobs: Arc::new(RwLock::new(HashMap::new())),
+            transcription_slots: Arc::new(Semaphore::new(config.max_concurrent_transcriptions)),
             audio_render_slots: Arc::new(Semaphore::new(2)),
             temp_dir,
             soundfont,
-            config: ServerConfig::default(),
+            config,
             #[cfg(feature = "sqlite")]
             db: None,
         }

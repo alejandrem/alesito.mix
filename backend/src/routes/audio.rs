@@ -98,14 +98,38 @@ pub async fn render_midi(
             return Err(AppError::Internal(error.to_string()));
         }
     };
-    schedule_file_cleanup(wav_path.clone());
-    let body = Body::from_stream(ReaderStream::new(file));
+    let body = Body::from_stream(cleanup_on_drop(ReaderStream::new(file), wav_path));
     Ok((StatusCode::OK, [("content-type", "audio/wav")], body))
 }
 
-fn schedule_file_cleanup(path: std::path::PathBuf) {
-    tokio::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-        let _ = tokio::fs::remove_file(path).await;
-    });
+/// Borra el archivo cuando el stream se suelta.
+///
+/// Antes se programaba un borrado a los 60 s: en Windows fallaba si el cliente
+/// seguía descargando (fuga) y en Unix podía cortar una descarga lenta. Atado
+/// al ciclo de vida del stream, el archivo vive exactamente lo que dura la
+/// respuesta y se borra también si el cliente se desconecta.
+struct DeleteOnDrop(std::path::PathBuf);
+
+impl Drop for DeleteOnDrop {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn cleanup_on_drop<S>(
+    stream: S,
+    path: std::path::PathBuf,
+) -> impl futures::Stream<Item = Result<axum::body::Bytes, std::io::Error>>
+where
+    S: futures::Stream<Item = Result<axum::body::Bytes, std::io::Error>> + Unpin,
+{
+    futures::stream::unfold(
+        (stream, DeleteOnDrop(path)),
+        |(mut stream, guard)| async move {
+            use futures::StreamExt;
+            // El `guard` viaja dentro del estado: se suelta (y borra) al agotar el
+            // stream o al cancelarlo.
+            stream.next().await.map(|item| (item, (stream, guard)))
+        },
+    )
 }

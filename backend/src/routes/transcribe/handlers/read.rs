@@ -48,16 +48,21 @@ pub async fn get_notes(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> AppResult<Json<Vec<NoteDto>>> {
-    let jobs = state.jobs.read().await;
-    let job = jobs.get(&id).ok_or_else(not_found_job)?;
-    if let Some(edited) = &job.edited_notes {
-        return Ok(Json(edited.iter().map(note_to_dto).collect()));
-    }
-    let result = job
-        .result
-        .as_ref()
-        .ok_or_else(|| AppError::BadRequest("transcripcion no lista".into()))?;
-    Ok(Json(result.notes.iter().map(note_to_dto).collect()))
+    // Se copia lo mínimo bajo el lock y se serializa fuera.
+    let notes = {
+        let jobs = state.jobs.read().await;
+        let job = jobs.get(&id).ok_or_else(not_found_job)?;
+        if let Some(edited) = &job.edited_notes {
+            edited.clone()
+        } else {
+            job.result
+                .as_ref()
+                .ok_or_else(|| AppError::BadRequest("transcripcion no lista".into()))?
+                .notes
+                .clone()
+        }
+    };
+    Ok(Json(notes.iter().map(note_to_dto).collect()))
 }
 
 pub async fn get_midi(

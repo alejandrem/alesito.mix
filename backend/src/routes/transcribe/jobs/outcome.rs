@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use uuid::Uuid;
 
@@ -34,18 +34,29 @@ async fn render_job_audio(
     state: &AppState,
     job_id: Uuid,
     midi_data: &[u8],
-) -> Result<(), String> {
-    let wav_path = state.temp_dir.join(format!("{job_id}.wav"));
+) -> Result<PathBuf, String> {
+    // Ruta única por render: dos renders del mismo job (retranscripción y
+    // edición a la vez) ya no escriben el mismo archivo.
+    let wav_path = state
+        .temp_dir
+        .join(format!("{job_id}-{}.wav", Uuid::new_v4()));
     let midi = midi_data.to_vec();
     let soundfont = state.soundfont.clone();
     let timeout_secs = state.config.fluidsynth_timeout_secs;
     let render_path = wav_path.clone();
+    let _permit = state
+        .audio_render_slots
+        .clone()
+        .acquire_owned()
+        .await
+        .map_err(|_| "el render de audio se está apagando".to_string())?;
     let render = tokio::task::spawn_blocking(move || {
         crate::audio::render_midi_to_wav(&midi, &soundfont, &render_path, timeout_secs)
     })
     .await;
     match render {
-        Ok(result) => result,
+        Ok(Ok(())) => Ok(wav_path),
+        Ok(Err(error)) => Err(error),
         Err(error) => Err(format!("tarea cancelada: {error}")),
     }
 }
@@ -54,31 +65,34 @@ async fn store_success(
     state: &AppState,
     job_id: Uuid,
     result: basic_pitch_transcription::TranscriptionResult,
-    render: Result<(), String>,
+    render: Result<PathBuf, String>,
     progress_tx: &tokio::sync::broadcast::Sender<ProgressEvent>,
 ) {
     let notes = result.notes.len();
     let duration = result.duration_seconds;
-    let wav_path = state.temp_dir.join(format!("{job_id}.wav"));
     let mut jobs = state.jobs.write().await;
     let Some(job) = jobs.get_mut(&job_id) else {
-        let _ = std::fs::remove_file(&wav_path);
+        if let Ok(path) = &render {
+            let _ = std::fs::remove_file(path);
+        }
         return;
     };
     job.result = Some(result);
     job.status = JobStatus::Done;
-    apply_render_result(job, &wav_path, render);
+    apply_render_result(job, render);
     let _ = progress_tx.send(ProgressEvent::Done { notes, duration });
 }
 
-fn apply_render_result(job: &mut Job, wav_path: &Path, render: Result<(), String>) {
+fn apply_render_result(job: &mut Job, render: Result<PathBuf, String>) {
     match render {
-        Ok(()) => {
-            job.rendered_audio = Some(wav_path.to_path_buf());
+        Ok(path) => {
+            // Reemplaza el audio anterior sin dejarlo huérfano.
+            if let Some(old) = job.rendered_audio.replace(path) {
+                let _ = std::fs::remove_file(old);
+            }
             job.error = None;
         }
         Err(error) => {
-            let _ = std::fs::remove_file(wav_path);
             job.error = Some(format!("transcripción lista; audio no disponible: {error}"));
         }
     }

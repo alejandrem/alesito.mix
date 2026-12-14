@@ -1,16 +1,41 @@
-use std::path::PathBuf;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::SystemTime;
 
-use axum::http::header;
-use axum::response::IntoResponse;
+use axum::body::Bytes;
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
 
 #[derive(Clone)]
 pub(super) struct FrontendState {
     pub dist: PathBuf,
+    /// Archivos ya leídos, indexados por ruta canónica. El frontend es
+    /// inmutable mientras la app corre; con ETag el navegador además evita
+    /// re-descargarlo.
+    cache: Arc<tokio::sync::Mutex<HashMap<PathBuf, CachedFile>>>,
+}
+
+impl FrontendState {
+    pub(super) fn new(dist: PathBuf) -> Self {
+        Self {
+            dist,
+            cache: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+        }
+    }
+}
+
+#[derive(Clone)]
+struct CachedFile {
+    modified: Option<SystemTime>,
+    len: u64,
+    bytes: Bytes,
 }
 
 pub(super) async fn serve_frontend(
     axum::extract::State(state): axum::extract::State<FrontendState>,
     uri: axum::http::Uri,
+    headers: HeaderMap,
 ) -> impl IntoResponse {
     let requested = uri.path().trim_start_matches('/');
     let candidate = frontend_candidate(&state.dist, requested);
@@ -20,10 +45,10 @@ pub(super) async fn serve_frontend(
         None if is_asset => return not_found(),
         None => state.dist.join("index.html"),
     };
-    serve_file(&file_path).await
+    serve_file(&state, &file_path, &headers).await
 }
 
-fn frontend_candidate(dist: &std::path::Path, requested: &str) -> PathBuf {
+fn frontend_candidate(dist: &Path, requested: &str) -> PathBuf {
     if requested.is_empty() {
         dist.join("index.html")
     } else {
@@ -39,13 +64,13 @@ fn is_asset_request(requested: &str) -> bool {
             .is_some_and(|name| name.contains('.'))
 }
 
-fn not_found() -> axum::response::Response {
-    (axum::http::StatusCode::NOT_FOUND, "not found").into_response()
+fn not_found() -> Response {
+    (StatusCode::NOT_FOUND, "not found").into_response()
 }
 
 /// Resuelve un archivo estático solo si su ruta canónica sigue dentro de `dist`.
 /// Evita que peticiones como `/../../etc/passwd` escapen del directorio web.
-async fn safe_static_file(dist: &std::path::Path, candidate: &std::path::Path) -> Option<PathBuf> {
+async fn safe_static_file(dist: &Path, candidate: &Path) -> Option<PathBuf> {
     let canonical_dist = tokio::fs::canonicalize(dist).await.ok()?;
     let canonical = tokio::fs::canonicalize(candidate).await.ok()?;
     if canonical.starts_with(&canonical_dist) && canonical.is_file() {
@@ -55,17 +80,72 @@ async fn safe_static_file(dist: &std::path::Path, candidate: &std::path::Path) -
     }
 }
 
-async fn serve_file(path: &std::path::Path) -> axum::response::Response {
-    match tokio::fs::read(path).await {
-        Ok(bytes) => {
-            let mime = mime_from_path(path);
-            ([(header::CONTENT_TYPE, mime)], bytes).into_response()
-        }
-        Err(_) => not_found(),
+async fn serve_file(state: &FrontendState, path: &Path, headers: &HeaderMap) -> Response {
+    let Ok(metadata) = tokio::fs::metadata(path).await else {
+        return not_found();
+    };
+    let len = metadata.len();
+    let modified = metadata.modified().ok();
+    let etag = etag_for(len, modified);
+    if headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value == etag)
+    {
+        return (StatusCode::NOT_MODIFIED, [(header::ETAG, etag)]).into_response();
     }
+    let Some(bytes) = cached_bytes(state, path, modified, len).await else {
+        return not_found();
+    };
+    let mime = mime_from_path(path);
+    (
+        [
+            (header::CONTENT_TYPE, mime),
+            (header::ETAG, etag.as_str()),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        bytes,
+    )
+        .into_response()
 }
 
-fn mime_from_path(path: &std::path::Path) -> &'static str {
+async fn cached_bytes(
+    state: &FrontendState,
+    path: &Path,
+    modified: Option<SystemTime>,
+    len: u64,
+) -> Option<Bytes> {
+    {
+        let cache = state.cache.lock().await;
+        if let Some(entry) = cache.get(path) {
+            if entry.modified == modified && entry.len == len {
+                return Some(entry.bytes.clone());
+            }
+        }
+    }
+    let data = tokio::fs::read(path).await.ok()?;
+    let bytes = Bytes::from(data);
+    let mut cache = state.cache.lock().await;
+    cache.insert(
+        path.to_path_buf(),
+        CachedFile {
+            modified,
+            len,
+            bytes: bytes.clone(),
+        },
+    );
+    Some(bytes)
+}
+
+fn etag_for(len: u64, modified: Option<SystemTime>) -> String {
+    let stamp = modified
+        .and_then(|time| time.duration_since(SystemTime::UNIX_EPOCH).ok())
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    format!("\"{len:x}-{stamp:x}\"")
+}
+
+fn mime_from_path(path: &Path) -> &'static str {
     match path.extension().and_then(|e| e.to_str()) {
         Some("html") => "text/html; charset=utf-8",
         Some("js") => "application/javascript; charset=utf-8",
@@ -111,17 +191,24 @@ mod tests {
         dir
     }
 
-    async fn fetch(dir: &std::path::Path, path: &str) -> (StatusCode, String, String) {
-        let app = Router::new().fallback(get(serve_frontend).with_state(FrontendState {
-            dist: dir.to_path_buf(),
-        }));
+    async fn fetch(
+        dir: &Path,
+        path: &str,
+        extra: HeaderMap,
+    ) -> (StatusCode, String, String, HeaderMap) {
+        let app = Router::new()
+            .fallback(get(serve_frontend).with_state(FrontendState::new(dir.to_path_buf())));
+        let mut builder = Request::builder().uri(path);
+        for (name, value) in extra.iter() {
+            builder = builder.header(name, value);
+        }
         let response = app
-            .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+            .oneshot(builder.body(Body::empty()).unwrap())
             .await
             .unwrap();
         let status = response.status();
-        let content_type = response
-            .headers()
+        let headers = response.headers().clone();
+        let content_type = headers
             .get(header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
             .unwrap_or("")
@@ -133,18 +220,19 @@ mod tests {
             status,
             content_type,
             String::from_utf8_lossy(&body).into_owned(),
+            headers,
         )
     }
 
     #[tokio::test]
     async fn serves_index_and_real_assets() {
         let dir = temp_dist("ok");
-        let (status, mime, body) = fetch(&dir, "/").await;
+        let (status, mime, body, _) = fetch(&dir, "/", HeaderMap::new()).await;
         assert_eq!(status, StatusCode::OK);
         assert!(mime.starts_with("text/html"));
         assert!(body.contains("id=app"));
 
-        let (status, mime, body) = fetch(&dir, "/assets/app.js").await;
+        let (status, mime, body, _) = fetch(&dir, "/assets/app.js", HeaderMap::new()).await;
         assert_eq!(status, StatusCode::OK);
         assert!(mime.starts_with("application/javascript"));
         assert!(body.contains("console.log"));
@@ -156,15 +244,31 @@ mod tests {
     async fn spa_routes_fall_back_but_missing_assets_are_404() {
         let dir = temp_dist("spa");
 
-        let (status, mime, _) = fetch(&dir, "/dashboard").await;
+        let (status, mime, _, _) = fetch(&dir, "/dashboard", HeaderMap::new()).await;
         assert_eq!(status, StatusCode::OK);
         assert!(mime.starts_with("text/html"));
 
-        let (status, _, _) = fetch(&dir, "/assets/missing.js").await;
+        let (status, _, _, _) = fetch(&dir, "/assets/missing.js", HeaderMap::new()).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
 
-        let (status, _, _) = fetch(&dir, "/../Cargo.toml").await;
+        let (status, _, _, _) = fetch(&dir, "/../Cargo.toml", HeaderMap::new()).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn repeats_with_the_same_etag_are_not_modified() {
+        let dir = temp_dist("etag");
+        let (status, _, _, headers) = fetch(&dir, "/assets/app.js", HeaderMap::new()).await;
+        assert_eq!(status, StatusCode::OK);
+        let etag = headers.get(header::ETAG).unwrap().clone();
+
+        let mut conditional = HeaderMap::new();
+        conditional.insert(header::IF_NONE_MATCH, etag);
+        let (status, _, body, _) = fetch(&dir, "/assets/app.js", conditional).await;
+        assert_eq!(status, StatusCode::NOT_MODIFIED);
+        assert!(body.is_empty());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

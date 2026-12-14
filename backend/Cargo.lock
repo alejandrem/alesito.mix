@@ -30,6 +30,7 @@ name = "alesito-backend"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64 0.22.1",
  "basic-pitch-midi-io",
  "basic-pitch-transcription",
  "futures",
@@ -154,8 +155,8 @@ checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
 
 [[package]]
 name = "basic-pitch-audio-io"
-version = "0.1.0"
-source = "git+https://github.com/alejandrem/basic-pitch-rs?rev=938bce7ad06268b86d163b897908d56248ce0fe9#938bce7ad06268b86d163b897908d56248ce0fe9"
+version = "0.2.0"
+source = "git+https://github.com/alejandrem/basic-pitch-rs?rev=701262c4cca793b7cfc8d37b5c46f096050584fb#701262c4cca793b7cfc8d37b5c46f096050584fb"
 dependencies = [
  "symphonia",
  "thiserror 2.0.21",
@@ -164,8 +165,8 @@ dependencies = [
 
 [[package]]
 name = "basic-pitch-audio-preprocess"
-version = "0.1.0"
-source = "git+https://github.com/alejandrem/basic-pitch-rs?rev=938bce7ad06268b86d163b897908d56248ce0fe9#938bce7ad06268b86d163b897908d56248ce0fe9"
+version = "0.2.0"
+source = "git+https://github.com/alejandrem/basic-pitch-rs?rev=701262c4cca793b7cfc8d37b5c46f096050584fb#701262c4cca793b7cfc8d37b5c46f096050584fb"
 dependencies = [
  "basic-pitch-audio-io",
  "soxr",
@@ -175,8 +176,8 @@ dependencies = [
 
 [[package]]
 name = "basic-pitch-cqt"
-version = "0.1.0"
-source = "git+https://github.com/alejandrem/basic-pitch-rs?rev=938bce7ad06268b86d163b897908d56248ce0fe9#938bce7ad06268b86d163b897908d56248ce0fe9"
+version = "0.2.0"
+source = "git+https://github.com/alejandrem/basic-pitch-rs?rev=701262c4cca793b7cfc8d37b5c46f096050584fb#701262c4cca793b7cfc8d37b5c46f096050584fb"
 dependencies = [
  "candle-core",
  "safetensors",
@@ -187,8 +188,8 @@ dependencies = [
 
 [[package]]
 name = "basic-pitch-midi-io"
-version = "0.1.0"
-source = "git+https://github.com/alejandrem/basic-pitch-rs?rev=938bce7ad06268b86d163b897908d56248ce0fe9#938bce7ad06268b86d163b897908d56248ce0fe9"
+version = "0.2.0"
+source = "git+https://github.com/alejandrem/basic-pitch-rs?rev=701262c4cca793b7cfc8d37b5c46f096050584fb#701262c4cca793b7cfc8d37b5c46f096050584fb"
 dependencies = [
  "midly",
  "serde",
@@ -197,23 +198,21 @@ dependencies = [
 
 [[package]]
 name = "basic-pitch-model"
-version = "0.1.0"
-source = "git+https://github.com/alejandrem/basic-pitch-rs?rev=938bce7ad06268b86d163b897908d56248ce0fe9#938bce7ad06268b86d163b897908d56248ce0fe9"
+version = "0.2.0"
+source = "git+https://github.com/alejandrem/basic-pitch-rs?rev=701262c4cca793b7cfc8d37b5c46f096050584fb#701262c4cca793b7cfc8d37b5c46f096050584fb"
 dependencies = [
  "basic-pitch-cqt",
  "candle-core",
- "candle-nn",
  "safetensors",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
- "tracing",
 ]
 
 [[package]]
 name = "basic-pitch-transcription"
-version = "0.1.0"
-source = "git+https://github.com/alejandrem/basic-pitch-rs?rev=938bce7ad06268b86d163b897908d56248ce0fe9#938bce7ad06268b86d163b897908d56248ce0fe9"
+version = "0.2.0"
+source = "git+https://github.com/alejandrem/basic-pitch-rs?rev=701262c4cca793b7cfc8d37b5c46f096050584fb#701262c4cca793b7cfc8d37b5c46f096050584fb"
 dependencies = [
  "basic-pitch-audio-io",
  "basic-pitch-audio-preprocess",
@@ -221,6 +220,7 @@ dependencies = [
  "basic-pitch-midi-io",
  "basic-pitch-model",
  "candle-core",
+ "rayon",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -326,22 +326,6 @@ dependencies = [
  "yoke",
  "zerocopy",
  "zip",
-]
-
-[[package]]
-name = "candle-nn"
-version = "0.11.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "437fabe77547c2447c7bdf3cc946e19db29a2832440176b419f77c80b0a9a05e"
-dependencies = [
- "candle-core",
- "half",
- "libc",
- "num-traits",
- "rayon",
- "safetensors",
- "serde",
- "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -1056,12 +1040,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "http-range-header"
-version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9171a2ea8a68358193d15dd5d70c1c10a2afc3e7e4c5bc92bc9f025cebd7359c"
-
-[[package]]
 name = "httparse"
 version = "1.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1269,16 +1247,6 @@ name = "mime"
 version = "0.3.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d5848f5a9e8117cf94f2f90faac24a87ff81600ff8628c1e3deaab572e76bfa1"
-
-[[package]]
-name = "mime_guess"
-version = "2.0.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f7c44f8e672c00fe5308fa235f821cb4198414e1c77935c1ab6948d3fd78550e"
-dependencies = [
- "mime",
- "unicase",
-]
 
 [[package]]
 name = "minimal-lexical"
@@ -2310,21 +2278,12 @@ checksum = "1e9cd434a998747dd2c4276bc96ee2e0c7a2eadf3cae88e52be55a05fa9053f5"
 dependencies = [
  "bitflags 2.13.2",
  "bytes",
- "futures-util",
  "http",
  "http-body",
  "http-body-util",
- "http-range-header",
- "httpdate",
- "mime",
- "mime_guess",
- "percent-encoding",
  "pin-project-lite",
- "tokio",
- "tokio-util",
  "tower-layer",
  "tower-service",
- "tracing",
 ]
 
 [[package]]
@@ -2430,12 +2389,6 @@ name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
-
-[[package]]
-name = "unicase"
-version = "2.10.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "357cc3acc6a036009fd6c973ed009037c732d60d0b4f6c673e9041497482a28f"
 
 [[package]]
 name = "unicode-ident"

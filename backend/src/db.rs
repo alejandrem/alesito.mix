@@ -11,6 +11,34 @@ pub struct Database {
     conn: Mutex<Connection>,
 }
 
+/// Serializa el MIDI como base64 (con `null` cuando no hay).
+mod midi_base64 {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(
+        value: &Option<Vec<u8>>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        match value {
+            Some(bytes) => serializer.serialize_some(&STANDARD.encode(bytes)),
+            None => serializer.serialize_none(),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<Vec<u8>>, D::Error> {
+        match Option::<String>::deserialize(deserializer)? {
+            Some(text) => STANDARD
+                .decode(text)
+                .map(Some)
+                .map_err(serde::de::Error::custom),
+            None => Ok(None),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Song {
     pub id: String,
@@ -27,6 +55,9 @@ pub struct SongVersion {
     pub song_id: String,
     pub label: String,
     pub notes_json: String,
+    /// MIDI en binario dentro de SQLite; en JSON viaja como base64 para no
+    /// multiplicar su tamaño por ~3-4 con un array de números.
+    #[serde(with = "midi_base64")]
     pub midi_blob: Option<Vec<u8>>,
     pub rendered_audio_path: Option<String>,
     pub created_at: String,
@@ -44,6 +75,7 @@ pub struct NewSong {
 pub struct NewSongVersion {
     pub label: String,
     pub notes_json: String,
+    #[serde(with = "midi_base64")]
     pub midi_blob: Option<Vec<u8>>,
     pub rendered_audio_path: Option<String>,
 }
@@ -54,6 +86,15 @@ impl Database {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
         let conn = Connection::open(path).map_err(|e| e.to_string())?;
+        // WAL + NORMAL: mucha menos latencia de escritura y lecturas sin
+        // bloquear a las escrituras. busy_timeout evita "database is locked".
+        conn.execute_batch(
+            "PRAGMA journal_mode=WAL;
+             PRAGMA synchronous=NORMAL;
+             PRAGMA busy_timeout=5000;
+             PRAGMA foreign_keys=ON;",
+        )
+        .map_err(|e| e.to_string())?;
         let db = Self {
             conn: Mutex::new(conn),
         };
@@ -163,13 +204,14 @@ impl Database {
             ],
         )
         .map_err(|e| e.to_string())?;
+        prune_versions(&conn, song_id)?;
         Ok(version)
     }
 
     pub fn list_versions(&self, song_id: &str) -> Result<Vec<SongVersion>, String> {
         let conn = self.conn.lock().map_err(|_| "db lock".to_string())?;
         let mut stmt = conn
-            .prepare("SELECT id, song_id, label, notes_json, midi_blob, rendered_audio_path, created_at FROM song_versions WHERE song_id = ?1 ORDER BY created_at DESC")
+            .prepare("SELECT id, song_id, label, notes_json, midi_blob, rendered_audio_path, created_at FROM song_versions WHERE song_id = ?1 ORDER BY created_at DESC, rowid DESC")
             .map_err(|e| e.to_string())?;
         let rows = stmt
             .query_map([song_id], |row| {
@@ -237,8 +279,30 @@ fn collect_rows<T>(
     Ok(out)
 }
 
+/// Versiones conservadas por canción. Sin tope, cada edición crecía la base
+/// de datos para siempre.
+pub const MAX_VERSIONS_PER_SONG: i64 = 50;
+
+fn prune_versions(conn: &Connection, song_id: &str) -> Result<(), String> {
+    conn.execute(
+        "DELETE FROM song_versions
+         WHERE song_id = ?1
+           AND rowid NOT IN (
+             SELECT rowid FROM song_versions
+             WHERE song_id = ?1
+             ORDER BY created_at DESC, rowid DESC
+             LIMIT ?2
+           )",
+        params![song_id, MAX_VERSIONS_PER_SONG],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 fn now_iso() -> String {
-    // Simple ISO-like timestamp without extra deps.
+    // Epoch en segundos como texto. El orden lexicográfico coincide con el
+    // cronológico mientras todas las fechas tengan la misma longitud
+    // (hasta el año 2286); los empates se rompen por rowid.
     use std::time::{SystemTime, UNIX_EPOCH};
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -252,4 +316,78 @@ pub fn default_db_path() -> PathBuf {
         return PathBuf::from(path);
     }
     PathBuf::from("./data/alesito.db")
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_db(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("alesito-db-{name}-{}.db", Uuid::new_v4()))
+    }
+
+    #[test]
+    fn el_midi_viaja_como_base64_y_vuelve_intacto() {
+        let version = SongVersion {
+            id: "v1".into(),
+            song_id: "s1".into(),
+            label: "test".into(),
+            notes_json: "[]".into(),
+            midi_blob: Some(vec![0, 1, 2, 255]),
+            rendered_audio_path: None,
+            created_at: "1".into(),
+        };
+        let json = serde_json::to_string(&version).unwrap();
+        assert!(json.contains("\"midi_blob\":\"AAEC/w==\""), "{json}");
+        let back: SongVersion = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.midi_blob, Some(vec![0, 1, 2, 255]));
+    }
+
+    #[test]
+    fn sin_midi_el_campo_es_null() {
+        let version = SongVersion {
+            id: "v1".into(),
+            song_id: "s1".into(),
+            label: "test".into(),
+            notes_json: "[]".into(),
+            midi_blob: None,
+            rendered_audio_path: None,
+            created_at: "1".into(),
+        };
+        let json = serde_json::to_string(&version).unwrap();
+        assert!(json.contains("\"midi_blob\":null"), "{json}");
+    }
+
+    #[test]
+    fn la_poda_conserva_solo_las_ultimas_versiones() {
+        let path = temp_db("prune");
+        let db = Database::open(&path).unwrap();
+        let song = db
+            .create_song(NewSong {
+                name: "cancion".into(),
+                original_audio_path: None,
+                bpm: None,
+                duration_seconds: None,
+            })
+            .unwrap();
+        for index in 0..(MAX_VERSIONS_PER_SONG + 5) {
+            db.create_version(
+                &song.id,
+                NewSongVersion {
+                    label: format!("v{index}"),
+                    notes_json: "[]".into(),
+                    midi_blob: None,
+                    rendered_audio_path: None,
+                },
+            )
+            .unwrap();
+        }
+        let versions = db.list_versions(&song.id).unwrap();
+        assert_eq!(versions.len() as i64, MAX_VERSIONS_PER_SONG);
+        // La más reciente sigue ahí (la última insertada).
+        assert_eq!(versions[0].label, format!("v{}", MAX_VERSIONS_PER_SONG + 4));
+        drop(db);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("db-wal"));
+        let _ = std::fs::remove_file(path.with_extension("db-shm"));
+    }
 }

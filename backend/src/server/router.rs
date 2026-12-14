@@ -74,7 +74,7 @@ fn add_song_routes(api: Router<AppState>) -> Router<AppState> {
 
 fn with_frontend(app: Router, web_dist_path: Option<PathBuf>) -> Router {
     match web_dist_path {
-        Some(dist) => app.fallback(get(serve_frontend).with_state(FrontendState { dist })),
+        Some(dist) => app.fallback(get(serve_frontend).with_state(FrontendState::new(dist))),
         None => app,
     }
 }

@@ -4,7 +4,7 @@ set -euo pipefail
 # Descarga los pesos del modelo de basic-pitch-rs desde GitHub Releases.
 # Uso:
 #   ./backend/scripts/update-model.sh            # última release
-#   ./backend/scripts/update-model.sh v0.1.0     # release específica
+#   ./backend/scripts/update-model.sh v0.2.0     # release específica
 #
 # Requiere: gh (GitHub CLI) autenticado o con acceso público, y sha256sum.
 

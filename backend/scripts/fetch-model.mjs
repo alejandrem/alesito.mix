@@ -3,7 +3,7 @@
 //
 // Uso:
 //   node backend/scripts/fetch-model.mjs
-//   MODEL_RELEASE_TAG=v0.1.0 node backend/scripts/fetch-model.mjs
+//   MODEL_RELEASE_TAG=v0.2.0 node backend/scripts/fetch-model.mjs
 
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'

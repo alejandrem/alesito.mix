@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use axum::extract::{Path, State};
 use axum::Json;
 use uuid::Uuid;
@@ -16,16 +18,13 @@ pub async fn update_notes(
     let ctx = note_update_context(&state, id).await?;
     let cleaned = clean_notes(notes)?;
     let midi_data = build_midi(&cleaned, ctx.midi_tempo)?;
-    let render_result = render_updated_audio(&ctx, &midi_data).await?;
-    apply_note_update(&state, id, cleaned.clone(), midi_data, ctx.wav_path, render_result).await?;
+    let render_result = render_updated_audio(&state, &midi_data).await;
+    apply_note_update(&state, id, cleaned.clone(), midi_data, render_result).await?;
     Ok(Json(cleaned.iter().map(note_to_dto).collect()))
 }
 
 struct NoteUpdateContext {
     midi_tempo: f64,
-    soundfont: std::path::PathBuf,
-    timeout_secs: u64,
-    wav_path: std::path::PathBuf,
 }
 
 async fn note_update_context(state: &AppState, id: Uuid) -> AppResult<NoteUpdateContext> {
@@ -34,9 +33,6 @@ async fn note_update_context(state: &AppState, id: Uuid) -> AppResult<NoteUpdate
     ensure_job_editable(job)?;
     Ok(NoteUpdateContext {
         midi_tempo: job.midi_tempo,
-        soundfont: state.soundfont.clone(),
-        timeout_secs: state.config.fluidsynth_timeout_secs,
-        wav_path: state.temp_dir.join(format!("{id}.wav")),
     })
 }
 
@@ -116,19 +112,28 @@ fn build_midi(notes: &[basic_pitch_midi_io::NoteEvent], midi_tempo: f64) -> AppR
         .map_err(|e| AppError::Internal(format!("no se pudo generar MIDI: {e}")))
 }
 
-async fn render_updated_audio(
-    ctx: &NoteUpdateContext,
-    midi_data: &[u8],
-) -> AppResult<Result<(), String>> {
+async fn render_updated_audio(state: &AppState, midi_data: &[u8]) -> Result<PathBuf, String> {
     let midi = midi_data.to_vec();
-    let soundfont = ctx.soundfont.clone();
-    let wav_path = ctx.wav_path.clone();
-    let timeout = ctx.timeout_secs;
-    tokio::task::spawn_blocking(move || {
-        crate::audio::render_midi_to_wav(&midi, &soundfont, &wav_path, timeout)
+    let soundfont = state.soundfont.clone();
+    let timeout = state.config.fluidsynth_timeout_secs;
+    // Ruta única: dos ediciones concurrentes ya no pisan el mismo WAV.
+    let wav_path = state.temp_dir.join(format!("edit-{}.wav", Uuid::new_v4()));
+    let render_path = wav_path.clone();
+    let _permit = state
+        .audio_render_slots
+        .clone()
+        .acquire_owned()
+        .await
+        .map_err(|_| "el render de audio se está apagando".to_string())?;
+    let render = tokio::task::spawn_blocking(move || {
+        crate::audio::render_midi_to_wav(&midi, &soundfont, &render_path, timeout)
     })
-    .await
-    .map_err(|e| AppError::Internal(e.to_string()))
+    .await;
+    match render {
+        Ok(Ok(())) => Ok(wav_path),
+        Ok(Err(err)) => Err(err),
+        Err(err) => Err(err.to_string()),
+    }
 }
 
 async fn apply_note_update(
@@ -136,35 +141,33 @@ async fn apply_note_update(
     id: Uuid,
     cleaned: Vec<basic_pitch_midi_io::NoteEvent>,
     midi_data: Vec<u8>,
-    wav_path: std::path::PathBuf,
-    render_result: Result<(), String>,
+    render_result: Result<PathBuf, String>,
 ) -> AppResult<()> {
     let mut jobs = state.jobs.write().await;
-    let job = jobs.get_mut(&id).ok_or_else(not_found_job)?;
-    replace_rendered_audio(job, &wav_path, render_result);
+    let job = match jobs.get_mut(&id) {
+        Some(job) => job,
+        None => {
+            if let Ok(path) = &render_result {
+                let _ = std::fs::remove_file(path);
+            }
+            return Err(not_found_job());
+        }
+    };
+    replace_rendered_audio(job, render_result);
     job.edited_midi = Some(midi_data);
     job.edited_notes = Some(cleaned);
     Ok(())
 }
 
-fn replace_rendered_audio(
-    job: &mut crate::state::Job,
-    wav_path: &std::path::Path,
-    render_result: Result<(), String>,
-) {
-    if let Some(old) = job.rendered_audio.take() {
-        if old != wav_path {
-            let _ = std::fs::remove_file(old);
-        }
-    }
+fn replace_rendered_audio(job: &mut crate::state::Job, render_result: Result<PathBuf, String>) {
     match render_result {
-        Ok(()) => {
-            job.rendered_audio = Some(wav_path.to_path_buf());
+        Ok(path) => {
+            if let Some(old) = job.rendered_audio.replace(path) {
+                let _ = std::fs::remove_file(old);
+            }
             job.error = None;
         }
         Err(err) => {
-            let _ = std::fs::remove_file(wav_path);
-            job.rendered_audio = None;
             job.error = Some(format!("notas guardadas; audio no disponible: {err}"));
         }
     }

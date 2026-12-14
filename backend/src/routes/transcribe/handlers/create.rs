@@ -7,9 +7,7 @@ use crate::error::AppResult;
 use crate::state::AppState;
 
 use super::super::dto::{TranscriptionOptions, TranscriptionQuery};
-use super::super::jobs::{
-    enqueue_new_transcription, ensure_job_capacity, ensure_model_ready,
-};
+use super::super::jobs::{enqueue_new_transcription, ensure_job_capacity, ensure_model_ready};
 use super::upload::{parse_multipart_upload, stream_body_to_file};
 
 pub async fn create_transcription(
