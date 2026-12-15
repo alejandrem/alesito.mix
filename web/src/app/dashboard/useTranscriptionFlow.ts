@@ -7,7 +7,7 @@ import { useTranscriptionStore } from '../../stores/transcription'
 import { createAudioFlow } from './transcription-flow/audio-flow'
 import { createMidiFlow } from './transcription-flow/midi-flow'
 import { createPersistence } from './transcription-flow/persistence'
-import { MAX_AUDIO_DURATION_SECONDS, MAX_FILE_SIZE, readAudioDuration } from './transcription-flow/utils'
+import { MAX_FILE_SIZE } from './transcription-flow/utils'
 
 export function useTranscriptionFlow(options: { onBeforeNewFile: () => void }) {
   const store = useTranscriptionStore()
@@ -65,12 +65,8 @@ export function useTranscriptionFlow(options: { onBeforeNewFile: () => void }) {
   }
 
   async function handleAudioSelection(file: File, selectionId: number) {
-    store.statusMessage = 'Comprobando duración del audio…'
-    const duration = await readAudioDuration(file)
-    if (selectionId !== fileSelectionId) return
-    if (duration !== null && duration > MAX_AUDIO_DURATION_SECONDS) {
-      return rejectFile('El audio supera el límite de 12 minutos.')
-    }
+    // La duración máxima (12 min) la valida el backend al encolar el job;
+    // leerla antes en el navegador solo agregaba una pasada extra.
     await audioFlow.handleAudioFile(file, selectionId)
   }
 
@@ -91,9 +87,10 @@ export function useTranscriptionFlow(options: { onBeforeNewFile: () => void }) {
 
   async function resolveDownloadBlob(format: DownloadFormat, signal: AbortSignal): Promise<Blob | null> {
     if (format === 'midi') return resolveMidiBlob()
+    // El WAV es solo el transporte interno del render; al usuario solo se le
+    // entrega MP3 (o MIDI).
     const wav = await resolveWavBlob(signal)
     if (!wav) return null
-    if (format === 'wav') return wav
     return wavBlobToMp3Blob(wav)
   }
 

@@ -1,6 +1,6 @@
 import type { Mp3WorkerResponse } from './mp3-worker'
 
-export type DownloadFormat = 'midi' | 'wav' | 'mp3'
+export type DownloadFormat = 'midi' | 'mp3'
 
 type SavePickerWindow = Window & {
   showSaveFilePicker?: (options?: unknown) => Promise<{ createWritable: () => Promise<{ write: (data: Blob) => Promise<void>; close: () => Promise<void> }> }>
@@ -8,13 +8,11 @@ type SavePickerWindow = Window & {
 
 const MIME: Record<DownloadFormat, string> = {
   midi: 'audio/midi',
-  wav: 'audio/wav',
   mp3: 'audio/mpeg',
 }
 
 const EXT: Record<DownloadFormat, string> = {
   midi: 'mid',
-  wav: 'wav',
   mp3: 'mp3',
 }
 

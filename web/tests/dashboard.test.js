@@ -51,11 +51,19 @@ test('dashboard connects file controls to the backend and piano roll', () => {
   assert.match(audioPlayback, /player\.play\(\)/)
   assert.match(audioPlayback, /function togglePlayback\(\)/)
 
-  assert.match(transcriptionFlow, /renderMidi\(file, controller\.signal\)/)
-  assert.match(transcriptionFlow, /getJobAudio\((id|store\.jobId), \w+\.signal\)/)
+  assert.match(dashboardPage, /renderMidi\(store\.selectedFile, controller\.signal\)/)
+  // Modo rápido: el flujo de transcripción ya no descarga el WAV renderizado;
+  // el audio solo se pide bajo demanda (descarga en useTranscriptionFlow y
+  // play en DashboardPage).
+  assert.match(transcriptionFlow, /getJobAudio\(store\.jobId, signal\)/)
+  assert.doesNotMatch(transcriptionFlow, /await tryRenderAudio/)
+  assert.doesNotMatch(transcriptionFlow, /Generando sonido con el backend/)
+  assert.match(dashboardPage, /getJobAudio\(store\.jobId, controller\.signal\)/)
+  assert.match(dashboardPage, /async function onTogglePlayback\(\)/)
   assert.match(transcriptionFlow, /submitAudio\(file, \w+\.signal, currentTranscribeOptions\(/)
   assert.match(transcriptionFlow, /MAX_AUDIO_DURATION_SECONDS = 12 \* 60/)
-  assert.match(transcriptionFlow, /duration > MAX_AUDIO_DURATION_SECONDS/)
+  // La duración ya no se lee en el navegador; la valida el backend al encolar.
+  assert.doesNotMatch(transcriptionFlow, /readAudioDuration/)
   assert.match(transcriptionFlow, /parseMidi\(await file\.arrayBuffer\(\)\)/)
 
   assert.match(api, /'\/transcribe-audio'/)

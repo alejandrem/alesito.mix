@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 
-export type DownloadFormat = 'midi' | 'wav' | 'mp3'
+export type DownloadFormat = 'midi' | 'mp3'
 
 const props = defineProps<{
   open: boolean
@@ -57,7 +57,6 @@ function onConfirm() {
           <span class="dm-label">Formato</span>
           <div class="dm-options" role="radiogroup" aria-label="Formato de descarga">
             <label class="dm-option"><input v-model="format" type="radio" name="download-format" value="midi" /> MIDI (.mid)</label>
-            <label class="dm-option"><input v-model="format" type="radio" name="download-format" value="wav" /> WAV (.wav)</label>
             <label class="dm-option"><input v-model="format" type="radio" name="download-format" value="mp3" /> MP3 (.mp3)</label>
           </div>
         </label>

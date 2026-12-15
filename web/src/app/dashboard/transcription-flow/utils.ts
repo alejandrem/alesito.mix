@@ -3,25 +3,6 @@ import type { TranscribeOptions } from '../../../api/client'
 export const MAX_FILE_SIZE = 100 * 1024 * 1024
 export const MAX_AUDIO_DURATION_SECONDS = 12 * 60
 
-export function readAudioDuration(file: File): Promise<number | null> {
-  const audio = new Audio()
-  const source = URL.createObjectURL(file)
-  return new Promise((resolve) => {
-    const finish = (duration: number | null) => {
-      audio.onloadedmetadata = null
-      audio.onerror = null
-      audio.removeAttribute('src')
-      URL.revokeObjectURL(source)
-      resolve(duration)
-    }
-    audio.preload = 'metadata'
-    audio.onloadedmetadata = () =>
-      finish(Number.isFinite(audio.duration) ? audio.duration : null)
-    audio.onerror = () => finish(null)
-    audio.src = source
-  })
-}
-
 export function estimateBpm(noteList: Array<{ start_time: number }>): number {
   if (noteList.length < 4) return 120
   const onsets = uniqueOnsets(noteList)
