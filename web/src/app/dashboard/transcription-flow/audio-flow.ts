@@ -1,4 +1,4 @@
-import { getJob, getJobAudio, getNotes, retranscribeJob, submitAudio, updateNotes } from '../../../api/client'
+import { getJob, getNotes, retranscribeJob, submitAudio, updateNotes } from '../../../api/client'
 import type { PianoRollNote } from '../../../midi.js'
 import { currentTranscribeOptions, estimateBpm } from './utils'
 
@@ -54,7 +54,9 @@ export function createAudioFlow(ctx: AudioFlowCtx) {
     store.status = job.status
     store.markAppliedSettings()
     if (store.fileKind === 'audio') store.bpm = estimateBpm(store.notes)
-    if (!job.error) await tryRenderAudio(id, sel, ctl)
+    // Modo rápido: no se espera ni se descarga el WAV renderizado. Las notas
+    // y el MIDI ya están listos; el audio se genera bajo demanda al reproducir
+    // o al descargar WAV/MP3.
     if (sel === ctx.getSelectionId()) await finalizeReady(label)
   }
 
@@ -66,23 +68,8 @@ export function createAudioFlow(ctx: AudioFlowCtx) {
     store.durationSeconds = max
   }
 
-  async function tryRenderAudio(id: string, sel: number, ctl: AbortController) {
-    store.statusMessage = 'Generando sonido con el backend Rust…'
-    try {
-      const renderedAudio = await getJobAudio(id, ctl.signal)
-      if (sel !== ctx.getSelectionId()) return
-      store.revokeAudioSource()
-      store.audioSource = URL.createObjectURL(renderedAudio)
-    } catch (error) {
-      if (ctl.signal.aborted) throw error
-      store.warningMessage = error instanceof Error ? error.message : 'No se pudo cargar el audio renderizado.'
-    }
-  }
-
   async function finalizeReady(label: string) {
-    store.statusMessage = store.audioSource
-      ? `Transcripción lista · ${store.notes.length} notas`
-      : 'Transcripción lista · audio no disponible'
+    store.statusMessage = `Transcripción lista · ${store.notes.length} notas`
     await ctx.saveVersion(label)
   }
 
@@ -159,10 +146,9 @@ export function createAudioFlow(ctx: AudioFlowCtx) {
     if (ctl.signal.aborted) return
     store.notes = saved
     syncDuration(0)
-    const rendered = await getJobAudio(store.jobId, ctl.signal)
-    if (ctl.signal.aborted) return
+    // El audio anterior quedó obsoleto con la edición. Se descarta aquí y se
+    // regenera bajo demanda al reproducir o descargar, sin frenar la edición.
     store.revokeAudioSource()
-    store.audioSource = URL.createObjectURL(rendered)
     if (opts?.preserveTime != null) store.currentTime = opts.preserveTime
     await ctx.saveVersion(ctx.nextVersionLabel())
   }

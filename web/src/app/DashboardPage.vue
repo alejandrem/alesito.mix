@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import PianoRoll from '../PianoRoll.vue'
 import DashboardSidebar from './dashboard/DashboardSidebar.vue'
 import NoteEditModal from './dashboard/note-edit-modal/NoteEditModal.vue'
@@ -9,6 +9,7 @@ import ProcessingStatus from './dashboard/ProcessingStatus.vue'
 import { useAudioPlayback } from './dashboard/useAudioPlayback'
 import { useTranscriptionFlow } from './dashboard/useTranscriptionFlow'
 import { useTranscriptionStore } from '../stores/transcription'
+import { getJobAudio, renderMidi } from '../api/client'
 import type { PianoRollNote } from '../midi.js'
 
 const store = useTranscriptionStore()
@@ -49,6 +50,39 @@ function openDownloadModal() {
   if (!store.selectedFile) return
   downloadName.value = store.selectedFile.name
   downloadOpen.value = true
+}
+
+async function onTogglePlayback() {
+  if (playbackActive.value) {
+    if (audioPlayer.value) togglePlayback()
+    else stopPlaybackReset()
+    return
+  }
+  if (!store.audioSource) {
+    const controller = new AbortController()
+    store.processing = true
+    store.statusMessage = 'Generando audio…'
+    try {
+      let blob: Blob
+      if (store.jobId) {
+        blob = await getJobAudio(store.jobId, controller.signal)
+      } else if (store.fileKind === 'midi' && store.selectedFile) {
+        blob = await renderMidi(store.selectedFile, controller.signal)
+      } else {
+        return
+      }
+      store.revokeAudioSource()
+      store.audioSource = URL.createObjectURL(blob)
+      await nextTick()
+    } catch (error) {
+      store.errorMessage = error instanceof Error ? error.message : 'No se pudo generar el audio.'
+      return
+    } finally {
+      store.processing = false
+      if (store.statusMessage === 'Generando audio…') store.statusMessage = 'Audio listo'
+    }
+  }
+  togglePlayback()
 }
 
 async function onDownloadConfirm(payload: { format: DownloadFormat; filename: string }) {
@@ -222,7 +256,7 @@ async function onNoteSave(payload: { index: number; note: PianoRollNote; applyTo
       :playback-active="playbackActive"
       @select="handleFileSelection"
       @download="openDownloadModal"
-      @toggle-playback="togglePlayback"
+      @toggle-playback="onTogglePlayback"
       @stop-playback-reset="stopPlaybackReset"
       @apply-settings="applySettings"
     >
@@ -249,9 +283,9 @@ async function onNoteSave(payload: { index: number; note: PianoRollNote; applyTo
         :current-time="store.currentTime"
         :duration="store.durationSeconds"
         :playback-active="playbackActive"
-        :can-play="Boolean(store.audioSource)"
+        :can-play="Boolean(store.audioSource || store.jobId || (store.fileKind === 'midi' && store.selectedFile))"
         @seek="onSeek"
-        @toggle-playback="togglePlayback"
+        @toggle-playback="onTogglePlayback"
       />
       <ProcessingStatus
         :processing="store.processing"

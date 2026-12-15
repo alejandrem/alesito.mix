@@ -1,4 +1,3 @@
-import { renderMidi } from '../../../api/client'
 import { parseMidi } from '../../../midi.js'
 import type { PianoRollNote } from '../../../midi.js'
 
@@ -20,7 +19,7 @@ export function createMidiFlow(ctx: MidiFlowCtx) {
     store.processing = true
     store.statusMessage = 'Leyendo el archivo MIDI…'
     try {
-      await loadMidi(file, selectionId, controller)
+      await loadMidi(file, selectionId)
     } catch (error) {
       handleMidiError(error, selectionId, controller)
     } finally {
@@ -28,28 +27,21 @@ export function createMidiFlow(ctx: MidiFlowCtx) {
     }
   }
 
-  async function loadMidi(file: File, selectionId: number, controller: AbortController) {
+  async function loadMidi(file: File, selectionId: number) {
     const parsed = parseMidi(await file.arrayBuffer())
     if (selectionId !== ctx.getSelectionId()) return
     if (parsed.notes.length === 0) throw new Error('El archivo MIDI no contiene notas.')
     applyParsed(parsed.notes, parsed.duration_seconds, parsed.bpm || 120)
-    store.statusMessage = 'Generando sonido con el backend Rust…'
-    await renderAudio(file, selectionId, controller)
+    // Modo rápido: no se renderiza el WAV al cargar el MIDI. El audio se
+    // genera bajo demanda al reproducir o descargar WAV/MP3.
+    store.statusMessage = `MIDI listo · ${store.notes.length} notas`
+    await ctx.saveVersion('Inicial')
   }
 
   function applyParsed(notes: PianoRollNote[], duration: number, bpm: number) {
     store.notes = notes
     store.durationSeconds = duration
     store.bpm = bpm
-  }
-
-  async function renderAudio(file: File, selectionId: number, controller: AbortController) {
-    const renderedAudio = await renderMidi(file, controller.signal)
-    if (selectionId !== ctx.getSelectionId()) return
-    store.revokeAudioSource()
-    store.audioSource = URL.createObjectURL(renderedAudio)
-    store.statusMessage = `MIDI listo · ${store.notes.length} notas`
-    await ctx.saveVersion('Inicial')
   }
 
   function handleMidiError(error: unknown, selectionId: number, controller: AbortController) {

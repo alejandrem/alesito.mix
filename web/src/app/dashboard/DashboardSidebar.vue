@@ -45,7 +45,7 @@ const emit = defineEmits<{
         <span>[{{ store.bpm }} BPM]</span>
       </div>
       <div class="sidebar-row sidebar-transport midi-transport">
-        <button class="audio-action play-action" type="button" :disabled="!store.audioSource" :aria-label="playbackActive ? 'Pausar reproducción' : 'Reproducir'" @click="emit('togglePlayback')">{{ playbackActive ? '⏸' : '▶' }}</button>
+        <button class="audio-action play-action" type="button" :disabled="!store.audioSource && !store.jobId && !(store.fileKind === 'midi' && store.selectedFile)" :aria-label="playbackActive ? 'Pausar reproducción' : 'Reproducir'" @click="emit('togglePlayback')">{{ playbackActive ? '⏸' : '▶' }}</button>
         <button class="audio-action" type="button" :disabled="!store.audioSource" aria-label="Detener reproducción" @click="emit('stopPlaybackReset')">■</button>
         <button class="audio-action" type="button" aria-label="Cambiar orientación del piano roll" @click="store.pianoOrientation = store.pianoOrientation === 'vertical' ? 'horizontal' : 'vertical'">{{ store.pianoOrientation === 'vertical' ? '↔' : '↕' }}</button>
       </div>
