@@ -8,16 +8,28 @@ Transcriptor de audio a MIDI con visualización tipo piano roll. El proyecto est
 ![alt text](assets/alesitomix.png)
 
 
-La UI permite eliminar y editar notas en tiempo real
+La UI permite eliminar y editar notas; el MIDI se actualiza al momento y el audio se regenera bajo demanda al reproducir.
 
 > Estado: **en desarrollo activo**. La dirección principal actual es `backend/` + `web/` + `src-tauri/`. La carpeta `basic-pitch-py/` es **legacy congelado**: se conserva solo como referencia del prototipo de escritorio y no recibirá nuevas funciones.
+
+## Novedades de la v0.3.0 — modo rápido
+
+La transcripción ahora termina en cuanto la red neuronal entrega **notas + MIDI** (del orden de ~15 s en una canción típica), sin esperar el render de audio:
+
+- **Sin render de precisión al transcribir:** el job pasa a `done` con las notas listas; FluidSynth ya no bloquea el fin de la transcripción ni la edición de notas.
+- **Audio bajo demanda:** el WAV se genera la primera vez que reproduces o descargas MP3, y queda cacheado por job.
+- **Descargas simples:** solo **MIDI (.mid)** y **MP3 (.mp3)**. Nada de formatos intermedios expuestos al usuario.
+- **Editar/borrar notas al instante:** guardar una edición ya no espera un re-render; el audio nuevo se genera al reproducir.
+- **Tauri dev optimizado:** la ventana de desarrollo compila con `opt-level = 3`, así que `cargo tauri dev` rinde casi como release en vez de tardar minutos.
+- **Sin ventana negra en Windows:** FluidSynth se lanza sin consola (`CREATE_NO_WINDOW`), tanto al renderizar como al validarse.
+- **Duración sin escaneo completo:** si el contenedor trae el total de frames, se usa ese dato en vez de recorrer cada paquete.
 
 ## Qué hace hoy
 
 - **Transcripción audio → notas/MIDI** usando el motor Rust de [`basic-pitch-rs`](https://github.com/alejandrem/basic-pitch-rs).
 - **API backend** para crear jobs de transcripción, consultar estado, obtener notas, descargar MIDI y renderizar audio.
 - **Frontend web** para cargar audio/MIDI, visualizar notas en un piano roll y reproducir audio renderizado.
-- **Render MIDI → WAV** en backend con FluidSynth y SoundFont propia (`backend/assets/TimGM6mb.sf2`).
+- **Render MIDI → audio bajo demanda** en backend con FluidSynth y SoundFont propia (`backend/assets/TimGM6mb.sf2`); se entrega al usuario como MP3.
 - **Desktop Tauri**: empaqueta frontend + backend embebido, usa puerto local dinámico por defecto y persistencia SQLite en app data.
 
 ## Estructura del repo
