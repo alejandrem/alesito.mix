@@ -1,6 +1,6 @@
 [package]
 name = "alesito-mix-app"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 
 [lib]
@@ -27,3 +27,14 @@ open = "5"
 [features]
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
+
+# `cargo tauri dev` compila con el perfil dev (debug, opt-level 0): la
+# inferencia de Basic Pitch tarda minutos ahí. Optimizamos dev para que la
+# ventana de desarrollo rinda casi como release; la primera compilación
+# tarda más, las siguientes reutilizan la caché.
+[profile.dev]
+opt-level = 3
+debug = true
+debug-assertions = false
+overflow-checks = false
+incremental = true

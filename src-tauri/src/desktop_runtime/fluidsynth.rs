@@ -69,8 +69,16 @@ fn validate_fluidsynth_binary(path: &Path) -> Result<(), String> {
     if !path.is_file() {
         return Err(format!("No se encontró el archivo: {}", path.display()));
     }
-    let output = std::process::Command::new(path)
-        .arg("--version")
+    let mut command = std::process::Command::new(path);
+    command.arg("--version");
+    // Sin esto, Windows abre una ventana de consola negra al validar.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let output = command
         .output()
         .map_err(|e| format!("No se pudo ejecutar FluidSynth: {e}"))?;
     if output.status.success() {
@@ -252,6 +260,14 @@ mod tests {
         let err = validate_fluidsynth_binary(Path::new("C:/no/existe/fluidsynth.exe"))
             .expect_err("debe fallar");
         assert!(err.contains("No se encontró") || err.contains("No se pudo"));
+    }
+
+    #[test]
+    fn validate_fluidsynth_acepta_binario_real_en_path() {
+        // Si hay FluidSynth en PATH, validarlo ejercita el spawn sin consola.
+        if let Some(path) = find_in_path() {
+            assert!(validate_fluidsynth_binary(&path).is_ok());
+        }
     }
 
     #[test]
