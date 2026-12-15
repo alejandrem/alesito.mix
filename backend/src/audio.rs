@@ -74,40 +74,49 @@ fn fluidsynth_bin() -> String {
 }
 
 fn launch_fluidsynth(soundfont: &Path, output: &Path, midi_path: &Path) -> Result<Child, String> {
-    Command::new(fluidsynth_bin())
-        .args([
-            "-ni",
-            "-q",
-            // Calidad de render: 48 kHz, WAV 24-bit.
-            "-F",
-            output.to_str().ok_or("ruta invalida")?,
-            "-T",
-            "wav",
-            "-O",
-            "s24",
-            "-r",
-            "48000",
-            "-g",
-            "0.7",
-            // Realismo: reverb (piano en sala) on; chorus off (un piano real no lleva chorus).
-            "-R",
-            "1",
-            "-C",
-            "0",
-            "-o",
-            "synth.reverb.room-size=0.6",
-            "-o",
-            "synth.reverb.level=0.7",
-            "-o",
-            "synth.reverb.width=0.9",
-            "-o",
-            "synth.reverb.damp=0.3",
-            // Cargar todos los samples (sin lazy-loading).
-            "-o",
-            "synth.dynamic-sample-loading=0",
-            soundfont.to_str().ok_or("soundfont invalido")?,
-            midi_path.to_str().ok_or("midi invalido")?,
-        ])
+    let mut command = Command::new(fluidsynth_bin());
+    command.args([
+        "-ni",
+        "-q",
+        // Calidad de render: 48 kHz, WAV 24-bit.
+        "-F",
+        output.to_str().ok_or("ruta invalida")?,
+        "-T",
+        "wav",
+        "-O",
+        "s24",
+        "-r",
+        "48000",
+        "-g",
+        "0.7",
+        // Realismo: reverb (piano en sala) on; chorus off (un piano real no lleva chorus).
+        "-R",
+        "1",
+        "-C",
+        "0",
+        "-o",
+        "synth.reverb.room-size=0.6",
+        "-o",
+        "synth.reverb.level=0.7",
+        "-o",
+        "synth.reverb.width=0.9",
+        "-o",
+        "synth.reverb.damp=0.3",
+        // Cargar todos los samples (sin lazy-loading).
+        "-o",
+        "synth.dynamic-sample-loading=0",
+        soundfont.to_str().ok_or("soundfont invalido")?,
+        midi_path.to_str().ok_or("midi invalido")?,
+    ]);
+    // En la app de escritorio (sin consola) Windows abriría una ventana de
+    // terminal negra por cada render si no se suprime la consola del hijo.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
         .spawn()
         .map_err(|e| format!("no se pudo ejecutar fluidsynth: {e}"))
 }
