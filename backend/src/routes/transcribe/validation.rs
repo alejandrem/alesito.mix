@@ -74,7 +74,13 @@ pub fn audio_duration_seconds(path: &Path) -> Result<f64, String> {
         .ok_or_else(|| "el audio no contiene pistas".to_string())?;
     let track_id = track.id;
     let sample_rate = track_sample_rate(track)?;
-    let frame_count = count_track_frames(&mut *format, track_id)?;
+    // Si el contenedor ya trae el total de frames, se usa directo y se evita
+    // recorrer todos los paquetes solo para medir la duración.
+    let metadata_frames = track.codec_params.n_frames.filter(|&n| n > 0);
+    let frame_count = match metadata_frames {
+        Some(n) => n,
+        None => count_track_frames(&mut *format, track_id)?,
+    };
     Ok(frame_count as f64 / sample_rate as f64)
 }
 

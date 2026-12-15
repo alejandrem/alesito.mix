@@ -1,5 +1,3 @@
-use std::path::PathBuf;
-
 use axum::extract::{Path, State};
 use axum::Json;
 use uuid::Uuid;
@@ -18,8 +16,9 @@ pub async fn update_notes(
     let ctx = note_update_context(&state, id).await?;
     let cleaned = clean_notes(notes)?;
     let midi_data = build_midi(&cleaned, ctx.midi_tempo)?;
-    let render_result = render_updated_audio(&state, &midi_data).await;
-    apply_note_update(&state, id, cleaned.clone(), midi_data, render_result).await?;
+    // Modo rápido: al editar solo se guardan notas + MIDI y se invalida el
+    // WAV anterior. El audio se regenera bajo demanda en GET /jobs/:id/audio.
+    apply_note_update(&state, id, cleaned.clone(), midi_data).await?;
     Ok(Json(cleaned.iter().map(note_to_dto).collect()))
 }
 
@@ -112,63 +111,80 @@ fn build_midi(notes: &[basic_pitch_midi_io::NoteEvent], midi_tempo: f64) -> AppR
         .map_err(|e| AppError::Internal(format!("no se pudo generar MIDI: {e}")))
 }
 
-async fn render_updated_audio(state: &AppState, midi_data: &[u8]) -> Result<PathBuf, String> {
-    let midi = midi_data.to_vec();
-    let soundfont = state.soundfont.clone();
-    let timeout = state.config.fluidsynth_timeout_secs;
-    // Ruta única: dos ediciones concurrentes ya no pisan el mismo WAV.
-    let wav_path = state.temp_dir.join(format!("edit-{}.wav", Uuid::new_v4()));
-    let render_path = wav_path.clone();
-    let _permit = state
-        .audio_render_slots
-        .clone()
-        .acquire_owned()
-        .await
-        .map_err(|_| "el render de audio se está apagando".to_string())?;
-    let render = tokio::task::spawn_blocking(move || {
-        crate::audio::render_midi_to_wav(&midi, &soundfont, &render_path, timeout)
-    })
-    .await;
-    match render {
-        Ok(Ok(())) => Ok(wav_path),
-        Ok(Err(err)) => Err(err),
-        Err(err) => Err(err.to_string()),
-    }
-}
-
 async fn apply_note_update(
     state: &AppState,
     id: Uuid,
     cleaned: Vec<basic_pitch_midi_io::NoteEvent>,
     midi_data: Vec<u8>,
-    render_result: Result<PathBuf, String>,
 ) -> AppResult<()> {
     let mut jobs = state.jobs.write().await;
-    let job = match jobs.get_mut(&id) {
-        Some(job) => job,
-        None => {
-            if let Ok(path) = &render_result {
-                let _ = std::fs::remove_file(path);
-            }
-            return Err(not_found_job());
-        }
-    };
-    replace_rendered_audio(job, render_result);
+    let job = jobs.get_mut(&id).ok_or_else(not_found_job)?;
+    if let Some(old) = job.rendered_audio.take() {
+        let _ = std::fs::remove_file(old);
+    }
+    job.error = None;
     job.edited_midi = Some(midi_data);
     job.edited_notes = Some(cleaned);
     Ok(())
 }
 
-fn replace_rendered_audio(job: &mut crate::state::Job, render_result: Result<PathBuf, String>) {
-    match render_result {
-        Ok(path) => {
-            if let Some(old) = job.rendered_audio.replace(path) {
-                let _ = std::fs::remove_file(old);
-            }
-            job.error = None;
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::{Job, JobStatus, ProgressEvent};
+    use basic_pitch_transcription::TranscriptionResult;
+    use tokio::sync::broadcast;
+
+    #[tokio::test]
+    async fn update_notes_guarda_sin_renderizar_e_invalida_audio() {
+        let temp_dir = std::env::temp_dir().join(format!("alesito-update-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let old_wav = temp_dir.join("viejo.wav");
+        std::fs::write(&old_wav, b"RIFF").unwrap();
+
+        let state = AppState::new(None, temp_dir.clone(), std::path::PathBuf::from("sf2.sf2"));
+        let id = Uuid::new_v4();
+        let (tx, _) = broadcast::channel::<ProgressEvent>(4);
+        let job = Job {
+            id,
+            status: JobStatus::Done,
+            audio_path: None,
+            result: Some(TranscriptionResult {
+                notes: Vec::new(),
+                midi_data: vec![1, 2, 3],
+                duration_seconds: 1.0,
+            }),
+            edited_notes: None,
+            edited_midi: None,
+            midi_tempo: 120.0,
+            error: None,
+            rendered_audio: Some(old_wav.clone()),
+            created_at: std::time::Instant::now(),
+            progress_tx: tx,
+        };
+        state.jobs.write().await.insert(id, job);
+
+        let input = vec![NoteDto {
+            start_time: 0.0,
+            end_time: 0.5,
+            pitch: 60,
+            velocity: 90,
+            amplitude: 0.8,
+            pitch_bend: None,
+        }];
+        let saved = update_notes(State(state.clone()), Path(id), Json(input))
+            .await
+            .unwrap();
+        assert_eq!(saved.0.len(), 1);
+
+        {
+            let jobs = state.jobs.read().await;
+            let job = jobs.get(&id).unwrap();
+            assert_eq!(job.edited_notes.as_ref().unwrap().len(), 1);
+            assert!(job.edited_midi.as_ref().is_some_and(|m| !m.is_empty()));
+            assert!(job.rendered_audio.is_none());
         }
-        Err(err) => {
-            job.error = Some(format!("notas guardadas; audio no disponible: {err}"));
-        }
+        assert!(!old_wav.exists());
+        let _ = std::fs::remove_dir_all(temp_dir);
     }
 }
